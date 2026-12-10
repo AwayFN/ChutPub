@@ -6,3 +6,6 @@ android/app/build/
 android/local.properties
 .idea/
 *.iml
+
+# Copie locale pour lancer ChutPub en 1 clic (fabriquée par windows/build.ps1, pas dans le dépôt)
+/ChutPub.exe

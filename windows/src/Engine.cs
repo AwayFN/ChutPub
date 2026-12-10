@@ -10,7 +10,7 @@ namespace ChutPub
     {
         public Player Player;
         public bool Running, Playing, IsAd, Silenced, Ramping;
-        public string Title = "", Artist = "";
+        public string Title = "", Artist = "", Reason = "";
 
         public string Signature()
         {
@@ -29,12 +29,12 @@ namespace ChutPub
         List<MediaInfo> lastMedia = new List<MediaInfo>();
         string lastWindow;
         DateTime lastMediaRead = DateTime.MinValue, lastRecoveryCheck = DateTime.MinValue;
-        DateTime bareTitleSince = DateTime.MinValue;
+        readonly AdDetector spotifyDetector = new AdDetector(Player.Spotify);
+        readonly AdDetector deezerDetector = new AdDetector(Player.Deezer);
         readonly Dictionary<Player, string> lastDetectLog = new Dictionary<Player, string>();
         string lastStatusSig = "";
 
         static readonly TimeSpan MediaInterval = TimeSpan.FromMilliseconds(200);
-        static readonly TimeSpan BareTitleDelay = TimeSpan.FromSeconds(1);
 
         /// <summary>Appelé (depuis le fil du moteur) quand l'état affiché change.</summary>
         public event Action<List<PlayerStatus>> StatusChanged;
@@ -130,7 +130,7 @@ namespace ChutPub
                         MediaInfo mi = lastMedia.Find(x => x.Player == c.Player);
                         var st = new PlayerStatus { Player = c.Player };
                         if (c.Player == Player.Spotify) DetectSpotify(mi, now, ref snap, st);
-                        else DetectDeezer(mi, st);
+                        else DetectDeezer(mi, now, st);
 
                         bool need = st.IsAd || c.State != MuteState.Normal || (c.Recovery.Count > 0 && recoveryDue);
                         IList<IVolumeSession> sessions;
@@ -165,53 +165,42 @@ namespace ChutPub
             bool smtc = mi != null && mi.Present;
             string win = lastWindow; // null = Spotify n'est pas lancé
             st.Running = smtc || win != null;
-            if (!st.Running) { bareTitleSince = DateTime.MinValue; return; }
-            st.Playing = smtc && mi.Playing;
-            if (smtc) { st.Title = mi.Title; st.Artist = mi.Artist; }
-
-            bool ad = false;
-            if (smtc && AdRules.IsSpotifyAdMedia(mi.Title, mi.Artist)) ad = true;
-            bool windowSaysAd = win != null && AdRules.IsSpotifyAdWindowLabel(win);
-            if (windowSaysAd) ad = true;
-
-            // Fenêtre qui s'appelle juste "Spotify" alors que du son joue = pub (règle connue de Spotify PC).
-            if (win != null && AdRules.IsSpotifyBareWindowTitle(win))
+            if (!st.Running)
             {
-                bool audio;
-                if (smtc) audio = mi.Playing;
-                else
-                {
-                    if (snap == null) snap = AudioSnapshot.Take();
-                    audio = snap.AnyActive(Player.Spotify);
-                }
-                if (audio)
-                {
-                    if (bareTitleSince == DateTime.MinValue) bareTitleSince = now;
-                    if (now - bareTitleSince >= BareTitleDelay) ad = true;
-                }
-                else bareTitleSince = DateTime.MinValue;
+                spotifyDetector.Update(now, false, null, null, null, null, false);
+                return;
             }
-            else bareTitleSince = DateTime.MinValue;
 
-            if (!smtc)
+            bool playing;
+            if (smtc) playing = mi.Playing;
+            else
             {
                 // Pas d'infos média (réglage Spotify désactivé) : on se fie au son qui sort de Spotify.
-                if (snap == null && (ad || win != null)) snap = AudioSnapshot.Take();
-                st.Playing = snap != null && snap.AnyActive(Player.Spotify);
-                if (string.IsNullOrEmpty(st.Title) && win != null) st.Title = win;
+                if (snap == null) snap = AudioSnapshot.Take();
+                playing = snap.AnyActive(Player.Spotify);
             }
             // Spotify n'écrit "Advertisement" dans sa fenêtre que pendant qu'une pub joue.
-            if (windowSaysAd) st.Playing = true;
-            st.IsAd = ad;
+            if (win != null && AdRules.IsSpotifyAdWindowLabel(win)) playing = true;
+
+            st.Playing = playing;
+            if (smtc) { st.Title = mi.Title; st.Artist = mi.Artist; }
+            else if (win != null) st.Title = win;
+            st.IsAd = spotifyDetector.Update(now, smtc, smtc ? mi.Title : null, smtc ? mi.Artist : null, null, win, playing);
+            st.Reason = spotifyDetector.Reason;
         }
 
-        void DetectDeezer(MediaInfo mi, PlayerStatus st)
+        void DetectDeezer(MediaInfo mi, DateTime now, PlayerStatus st)
         {
-            if (mi == null || !mi.Present) return;
+            if (mi == null || !mi.Present)
+            {
+                deezerDetector.Update(now, false, null, null, null, null, false);
+                return;
+            }
             st.Running = true;
             st.Playing = mi.Playing;
             st.Title = mi.Title; st.Artist = mi.Artist;
-            st.IsAd = AdRules.IsDeezerAdMedia(mi.Title, mi.Artist, mi.Album);
+            st.IsAd = deezerDetector.Update(now, true, mi.Title, mi.Artist, mi.Album, null, mi.Playing);
+            st.Reason = deezerDetector.Reason;
         }
 
         void LogDetection(PlayerStatus st)
@@ -223,7 +212,7 @@ namespace ChutPub
             if (!st.Running) { if (prev != null) Log.Write(st.Player + " : fermé"); return; }
             Log.Write(st.Player + " : " + (st.Playing ? "lecture" : "pause") + " | titre=« " + st.Title + " » artiste=« " + st.Artist + " »"
                 + (st.Player == Player.Spotify ? " fenêtre=« " + lastWindow + " »" : "")
-                + (st.IsAd ? "  => PUB" : ""));
+                + (st.IsAd ? "  => PUB (" + st.Reason + ")" : ""));
         }
 
         void Publish(List<PlayerStatus> statuses)

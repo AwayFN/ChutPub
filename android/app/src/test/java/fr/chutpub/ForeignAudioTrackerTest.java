@@ -50,4 +50,24 @@ public class ForeignAudioTrackerTest {
         t.markAllActiveAsTarget();
         assertFalse(t.foreignActive(200000));
     }
+
+    @Test public void silentPlayerOpenBeforeTheAdDoesNotBlockMuting() {
+        ForeignAudioTracker t = new ForeignAudioTracker();
+        t.onActivePlayers(Collections.singletonList("3"), 1000);              // lecteur d'une autre appli, ouvert depuis longtemps
+        t.onTargetEvent(60000);                                               // Spotify change de morceau : la pub commence
+        t.onActivePlayers(Arrays.asList("3", "20"), 60100);                   // lecteur de la pub
+        long adStart = 60000;
+        assertTrue(t.foreignActive(61000));                                   // l'ancienne règle bloquait la coupure
+        assertFalse(t.foreignActiveSince(adStart - ForeignAudioTracker.ATTRIBUTION_WINDOW_MS, 61000));
+    }
+
+    @Test public void voiceMessageStartingDuringTheAdIsStillProtected() {
+        ForeignAudioTracker t = new ForeignAudioTracker();
+        t.onTargetEvent(60000);
+        t.onActivePlayers(Collections.singletonList("20"), 60100);            // pub Spotify
+        t.onActivePlayers(Arrays.asList("20", "21"), 70000);                  // vocal WhatsApp pendant la pub
+        long adStart = 60000;
+        assertFalse(t.foreignActiveSince(adStart - ForeignAudioTracker.ATTRIBUTION_WINDOW_MS, 70100));   // petit délai
+        assertTrue(t.foreignActiveSince(adStart - ForeignAudioTracker.ATTRIBUTION_WINDOW_MS, 70400));    // son rendu
+    }
 }

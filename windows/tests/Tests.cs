@@ -26,6 +26,7 @@ static class Tests
     static int Main()
     {
         Rules();
+        Detector();
         BasicMuteAndRamp();
         UserChangesVolumeDuringAd();
         NewAdDuringRamp();
@@ -42,6 +43,78 @@ static class Tests
         RestoreNowOnExit();
         Console.WriteLine(passed + " vérifications OK, " + failures + " échec(s)");
         return failures == 0 ? 0 : 1;
+    }
+
+    static void Detector()
+    {
+        Check(AdRules.IsPlaceholder("—"), "« — » = champ vide");
+        Check(AdRules.IsPlaceholder(" - "), "« - » = champ vide");
+        Check(AdRules.IsPlaceholder(""), "vide = champ vide");
+        Check(AdRules.IsPlaceholder(null), "null = champ vide");
+        Check(!AdRules.IsPlaceholder("La Luna"), "vrai titre");
+        Check(!AdRules.IsPlaceholder("-M-"), "titre avec des lettres");
+        Check(AdRules.IsSpotifyIdleWindowTitle("Spotify Free"), "fenêtre Spotify Free = aucun morceau");
+        Check(AdRules.IsSpotifyIdleWindowTitle("—"), "fenêtre « — » = aucun morceau");
+        Check(!AdRules.IsSpotifyIdleWindowTitle("Pop Smoke - What You Know Bout Love"), "fenêtre avec une chanson");
+
+        var t0 = new DateTime(2026, 12, 10, 21, 23, 21);
+
+        // Cas réel vu sur ce PC : pendant la pub, Spotify affiche « — » sans artiste, fenêtre « — ».
+        var d = new AdDetector(Player.Spotify);
+        Check(!d.Update(t0, true, "—", "", "", "—", true), "pub « — » : pas tout de suite (évite les transitions)");
+        Check(d.Update(t0.AddMilliseconds(600), true, "—", "", "", "—", true), "pub « — » : repérée après 0,5 s");
+        Check(d.Update(t0.AddMilliseconds(800), true, "—", "", "", "Spotify Free", false), "pub « — » mise en pause : reste une pub");
+        Check(d.Update(t0.AddSeconds(5), true, "—", "", "", "—", true), "pub « — » relancée : coupée sans attendre");
+        Check(!d.Update(t0.AddSeconds(30), true, "What You Know Bout Love", "Pop Smoke", "", "Pop Smoke - What You Know Bout Love", true), "chanson après la pub");
+
+        // Passage d'une chanson à l'autre (champs vides un court instant) : jamais coupé.
+        var d2 = new AdDetector(Player.Spotify);
+        Check(!d2.Update(t0, true, "", "", "", "Spotify Free", true), "transition 1");
+        Check(!d2.Update(t0.AddMilliseconds(300), true, "", "", "", "Spotify Free", true), "transition 2");
+        Check(!d2.Update(t0.AddMilliseconds(400), true, "La Luna", "Mr. Tape", "", "Mr. Tape - La Luna", true), "transition 3");
+
+        // Mise en pause : la fenêtre dit « Spotify Free » mais la chanson est toujours affichée.
+        var d3 = new AdDetector(Player.Spotify);
+        Check(!d3.Update(t0, true, "La Luna", "Mr. Tape", "", "Spotify Free", true), "pause 1");
+        Check(!d3.Update(t0.AddSeconds(2), true, "La Luna", "Mr. Tape", "", "Spotify Free", true), "pause : chanson connue = pas une pub");
+
+        // Sans infos média : fenêtre « Spotify Free » + du son qui sort pendant 1 s = pub.
+        var d4 = new AdDetector(Player.Spotify);
+        Check(!d4.Update(t0, false, null, null, null, "Spotify Free", true), "sans infos 1");
+        Check(d4.Update(t0.AddMilliseconds(1100), false, null, null, null, "Spotify Free", true), "sans infos : pub après 1 s");
+        Check(!d4.Update(t0.AddMilliseconds(1300), false, null, null, null, "Spotify Free", false), "sans infos : plus de son = plus de pub");
+        Check(!d4.Update(t0.AddSeconds(3), false, null, null, null, "Mr. Tape - La Luna", true), "sans infos : chanson");
+
+        // Sécurité : infos média vides, mais la fenêtre montre « Artiste - Titre » : c'est une chanson, jamais coupée.
+        Check(AdRules.IsSongWindowTitle("Mr. Tape - La Luna"), "fenêtre « Artiste - Titre »");
+        Check(!AdRules.IsSongWindowTitle("—"), "fenêtre « — » : pas une chanson");
+        Check(!AdRules.IsSongWindowTitle("Spotify Free"), "fenêtre « Spotify Free » : pas une chanson");
+        Check(!AdRules.IsSongWindowTitle("Advertisement - Marque"), "fenêtre « Advertisement - Marque » : pas une chanson");
+        Check(!AdRules.IsSongWindowTitle(" - "), "fenêtre « - » : pas une chanson");
+        var dWin = new AdDetector(Player.Spotify);
+        Check(!dWin.Update(t0, true, "—", "", "", "Mr. Tape - La Luna", true), "infos vides + fenêtre chanson 1");
+        Check(!dWin.Update(t0.AddSeconds(3), true, "—", "", "", "Mr. Tape - La Luna", true), "infos vides + fenêtre chanson : jamais coupée");
+
+        // Indices sûrs : tout de suite.
+        var d5 = new AdDetector(Player.Spotify);
+        Check(d5.Update(t0, true, "La Luna", "Mr. Tape", "", "Advertisement", true), "fenêtre Advertisement");
+        Check(d5.Update(t0.AddMilliseconds(200), true, "—", "", "", "—", true), "Advertisement puis « — » : reste coupé sans trou");
+        var d6 = new AdDetector(Player.Spotify);
+        Check(d6.Update(t0, true, "Publicité", "", "", "Spotify", true), "titre Publicité");
+
+        // Fichier local sans artiste : pas une pub.
+        var d7 = new AdDetector(Player.Spotify);
+        Check(!d7.Update(t0, true, "ma-chanson.mp3", "", "", "ma-chanson.mp3", true), "fichier local 1");
+        Check(!d7.Update(t0.AddSeconds(5), true, "ma-chanson.mp3", "", "", "ma-chanson.mp3", true), "fichier local sans artiste : pas une pub");
+
+        // Deezer
+        var z = new AdDetector(Player.Deezer);
+        Check(z.Update(t0, true, "Publicité", "", "", null, true), "Deezer Publicité");
+        var z2 = new AdDetector(Player.Deezer);
+        Check(!z2.Update(t0, true, "", "", "", null, true), "Deezer vide 1");
+        Check(z2.Update(t0.AddMilliseconds(1100), true, "", "", "", null, true), "Deezer vide qui dure = pub");
+        var z3 = new AdDetector(Player.Deezer);
+        Check(!z3.Update(t0.AddSeconds(9), true, "Bohemian Rhapsody", "Queen", "A Night at the Opera", "Spotify Free", true), "Deezer chanson (fenêtre ignorée)");
     }
 
     static void Rules()

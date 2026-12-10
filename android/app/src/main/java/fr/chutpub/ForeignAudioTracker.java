@@ -60,6 +60,19 @@ public final class ForeignAudioTracker {
         return false;
     }
 
+    /**
+     * Comme foreignActive, mais ne compte que les lecteurs apparus depuis "since" (le début de la pub).
+     * Un lecteur déjà actif avant la pub jouait en même temps que la musique : c'est le plus souvent un
+     * lecteur silencieux d'une autre appli, qui empêcherait sinon toute coupure.
+     */
+    public boolean foreignActiveSince(long since, long now) {
+        for (Map.Entry<String, Long> e : active.entrySet()) {
+            if (targetPlayers.contains(e.getKey()) || e.getValue() < since) continue;
+            if (now - e.getValue() >= GRACE_MS) return true;
+        }
+        return false;
+    }
+
     /** Un lecteur inconnu attend la fin du petit délai : il faudra revérifier dans X ms (-1 sinon). */
     public long msUntilDecision(long now) {
         long best = -1;

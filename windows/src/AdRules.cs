@@ -100,5 +100,102 @@ namespace ChutPub
         {
             return p + "|" + Norm(title) + "|" + Norm(artist);
         }
+
+        const string PlaceholderChars = "-‐‑‒–—―−·•._…";
+
+        /// <summary>Champ vide, ou juste un tiret comme « — » : ce que Spotify affiche quand il n'y a pas de vrai morceau (pub).</summary>
+        public static bool IsPlaceholder(string s)
+        {
+            if (s == null) return true;
+            foreach (char c in s)
+            {
+                if (char.IsWhiteSpace(c)) continue;
+                if (PlaceholderChars.IndexOf(c) < 0) return false;
+            }
+            return true;
+        }
+
+        /// <summary>Fenêtre Spotify qui ne montre aucun morceau : "Spotify", "Spotify Free", "Spotify Premium", « — » ou vide.</summary>
+        public static bool IsSpotifyIdleWindowTitle(string windowTitle)
+        {
+            string n = Norm(windowTitle);
+            return n == "spotify" || n == "spotify free" || n == "spotify premium" || IsPlaceholder(windowTitle);
+        }
+
+        /// <summary>Titre de fenêtre Spotify d'une chanson : "Artiste - Titre" (deux vraies parties).</summary>
+        public static bool IsSongWindowTitle(string windowTitle)
+        {
+            if (windowTitle == null) return false;
+            int i = windowTitle.IndexOf(" - ", StringComparison.Ordinal);
+            if (i <= 0) return false;
+            return !IsPlaceholder(windowTitle.Substring(0, i)) && !IsPlaceholder(windowTitle.Substring(i + 3))
+                && !IsSpotifyAdWindowLabel(windowTitle);
+        }
+    }
+
+    /// <summary>
+    /// Décide si Spotify ou Deezer passe une pub, à partir de ce que Windows montre.
+    /// - Indices sûrs (pub tout de suite) : "Advertisement", "Publicité"... dans le titre, l'artiste ou la fenêtre.
+    /// - Indices probables (pub s'ils durent un court instant) : l'appli joue mais n'affiche ni titre ni artiste
+    ///   (par exemple « — »), ou la fenêtre Spotify ne montre aucun morceau alors que du son sort.
+    ///   Une vraie chanson a toujours un titre et un artiste ; le court délai évite de confondre avec
+    ///   le passage d'une chanson à la suivante. Une fois la pub repérée, ces indices suffisent sans délai.
+    /// Ne dépend de rien : testé par windows/tests/Tests.cs.
+    /// </summary>
+    public sealed class AdDetector
+    {
+        public static readonly TimeSpan SpotifyEmptyDelay = TimeSpan.FromMilliseconds(500);
+        public static readonly TimeSpan DeezerEmptyDelay = TimeSpan.FromMilliseconds(1000);
+        public static readonly TimeSpan IdleWindowDelay = TimeSpan.FromSeconds(1);
+
+        readonly Player player;
+        DateTime emptySince = DateTime.MinValue, idleSince = DateTime.MinValue;
+        bool lastAd;
+
+        /// <summary>Pourquoi c'est une pub (pour le journal), vide sinon.</summary>
+        public string Reason = "";
+
+        public AdDetector(Player player) { this.player = player; }
+
+        /// <param name="media">Windows donne les infos média de l'appli (titre, artiste, lecture)</param>
+        /// <param name="window">titre de la fenêtre Spotify (null si inconnu ; ignoré pour Deezer)</param>
+        /// <param name="playing">l'appli est en lecture (ou du son en sort)</param>
+        public bool Update(DateTime now, bool media, string title, string artist, string album, string window, bool playing)
+        {
+            Reason = "";
+            bool strong;
+            if (player == Player.Spotify)
+            {
+                strong = (media && AdRules.IsSpotifyAdMedia(title, artist)) || (window != null && AdRules.IsSpotifyAdWindowLabel(window));
+            }
+            else
+            {
+                strong = media && AdRules.IsDeezerAdMedia(title, artist, album);
+                window = null;
+            }
+
+            // Sécurité : si la fenêtre Spotify affiche "Artiste - Titre", c'est une chanson, même sans infos média.
+            bool emptyMedia = media && AdRules.IsPlaceholder(title) && AdRules.IsPlaceholder(artist)
+                && !(window != null && AdRules.IsSongWindowTitle(window));
+            bool songShown = media && !AdRules.IsPlaceholder(title) && !AdRules.IsPlaceholder(artist);
+            bool idleWindow = playing && window != null &&
+                (AdRules.IsSpotifyBareWindowTitle(window) || (!songShown && AdRules.IsSpotifyIdleWindowTitle(window)));
+
+            if (emptyMedia) { if (emptySince == DateTime.MinValue) emptySince = now; }
+            else emptySince = DateTime.MinValue;
+            if (idleWindow) { if (idleSince == DateTime.MinValue) idleSince = now; }
+            else idleSince = DateTime.MinValue;
+
+            TimeSpan emptyDelay = player == Player.Spotify ? SpotifyEmptyDelay : DeezerEmptyDelay;
+            bool emptyConfirmed = emptyMedia && (lastAd || now - emptySince >= emptyDelay);
+            bool idleConfirmed = idleWindow && (lastAd || now - idleSince >= IdleWindowDelay);
+
+            if (strong) Reason = "mot « pub » affiché";
+            else if (emptyConfirmed) Reason = "aucun titre ni artiste";
+            else if (idleConfirmed) Reason = "fenêtre sans morceau";
+
+            lastAd = strong || emptyConfirmed || idleConfirmed;
+            return lastAd;
+        }
     }
 }

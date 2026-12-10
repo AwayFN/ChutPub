@@ -12,7 +12,6 @@ import android.os.Bundle;
 import android.os.PowerManager;
 import android.provider.Settings;
 import android.service.notification.NotificationListenerService;
-import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -32,8 +31,10 @@ public class MainActivity extends Activity implements Status.Listener {
 
     private static final int ACCENT = Color.rgb(108, 76, 255);
 
-    private TextView accessState, batteryState, live, journal;
-    private Button accessButton, restrictedButton, batteryButton;
+    private static final int REQUEST_NOTIFICATIONS = 1;
+
+    private TextView accessState, batteryState, notifState, live, count, journal;
+    private Button accessButton, restrictedButton, batteryButton, notifButton;
     private LinearLayout restrictedHelp;
 
     @Override
@@ -79,7 +80,25 @@ public class MainActivity extends Activity implements Status.Listener {
         batteryButton = button("Ne pas limiter ChutPub", v -> openBatterySettings());
         c2.addView(batteryButton);
 
-        // 3. Réglages
+        // 3. Notification d'état
+        LinearLayout c2b = card(root, "3. Voir ChutPub travailler");
+        c2b.addView(text("Une petite notification (sans son) montre en permanence que ChutPub tourne : « ChutPub actif », « Pub coupée », et le nombre de pubs coupées aujourd'hui.", 14, false));
+        notifState = text("", 15, true);
+        c2b.addView(notifState);
+        notifButton = button("Autoriser la notification", v -> askNotificationPermission());
+        c2b.addView(notifButton);
+        Switch showNotif = new Switch(this);
+        showNotif.setText("Afficher ChutPub dans les notifications");
+        showNotif.setTextSize(16);
+        showNotif.setChecked(Prefs.showNotification(this));
+        showNotif.setOnCheckedChangeListener((CompoundButton b, boolean on) -> {
+            Prefs.setShowNotification(this, on);
+            StatusNotification.update(this);
+            refresh();
+        });
+        c2b.addView(showNotif);
+
+        // Réglages
         LinearLayout c3 = card(root, "Réglages");
         Switch enabled = new Switch(this);
         enabled.setText("Couper les pubs");
@@ -109,13 +128,14 @@ public class MainActivity extends Activity implements Status.Listener {
             poke();
         });
         c3.addView(protect);
-        c3.addView(text("Si un vocal, une vidéo, le GPS ou un appel démarre pendant une pub, le son revient tout de suite. "
-                + "(Si les pubs ne sont jamais coupées chez toi, essaie de désactiver cette option.)", 13, false));
+        c3.addView(text("Si un vocal, une vidéo, le GPS ou un appel démarre pendant une pub, le son revient tout de suite.", 13, false));
 
-        // 4. En direct
+        // En direct
         LinearLayout c4 = card(root, "En direct");
         live = text("", 15, false);
         c4.addView(live);
+        count = text("", 14, true);
+        c4.addView(count);
         c4.addView(button("Tester (coupe 2 s puis remonte)", v -> {
             AdMuteService s = AdMuteService.instance;
             if (s == null) Status.log("Autorise d'abord l'accès (étape 1)");
@@ -144,7 +164,30 @@ public class MainActivity extends Activity implements Status.Listener {
             // Après une mise à jour, certains téléphones oublient de relancer le service.
             try { NotificationListenerService.requestRebind(new ComponentName(this, AdMuteService.class)); } catch (Exception ignored) { }
         }
+        // Première ouverture : on demande tout de suite l'autorisation d'afficher la notification d'état.
+        if (!StatusNotification.allowed(this) && !Prefs.notificationAsked(this)) askNotificationPermission();
+        StatusNotification.update(this);
         refresh();
+    }
+
+    private void askNotificationPermission() {
+        Prefs.setNotificationAsked(this);
+        if (Build.VERSION.SDK_INT >= 33) {
+            requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, REQUEST_NOTIFICATIONS);
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(requestCode, permissions, results);
+        if (requestCode == REQUEST_NOTIFICATIONS) {
+            if (!StatusNotification.allowed(this) && !shouldShowRequestPermissionRationale(android.Manifest.permission.POST_NOTIFICATIONS)) {
+                // Refus définitif : seul l'écran des réglages de l'appli permet de changer d'avis.
+                notifButton.setOnClickListener(v -> openAppInfo());
+            }
+            StatusNotification.update(this);
+            refresh();
+        }
     }
 
     @Override
@@ -168,6 +211,14 @@ public class MainActivity extends Activity implements Status.Listener {
         batteryState.setText(battery ? "✅ ChutPub peut rester actif" : "⚠️ Le téléphone peut arrêter ChutPub");
         batteryButton.setVisibility(battery ? View.GONE : View.VISIBLE);
 
+        boolean notifAllowed = StatusNotification.allowed(this);
+        if (!Prefs.showNotification(this)) notifState.setText("Notification d'état désactivée");
+        else notifState.setText(notifAllowed ? "✅ Notification d'état affichée" : "⚠️ Notification pas encore autorisée");
+        notifButton.setVisibility(notifAllowed || !Prefs.showNotification(this) ? View.GONE : View.VISIBLE);
+
+        int n = Prefs.adsToday(this);
+        count.setText(n == 0 ? "Aucune pub coupée aujourd'hui" : n == 1 ? "🔇 1 pub coupée aujourd'hui" : "🔇 " + n + " pubs coupées aujourd'hui");
+
         StringBuilder sb = new StringBuilder();
         if (!access) sb.append("ChutPub attend l'autorisation (étape 1).");
         else if (!Status.serviceConnected) sb.append("Démarrage du service...");
@@ -177,11 +228,12 @@ public class MainActivity extends Activity implements Status.Listener {
             sb.append(Status.app).append(" : ");
             if (Status.silenced) sb.append("🔇 pub détectée, son coupé");
             else if (Status.ramping) sb.append("🔉 fin de la pub, le son remonte...");
-            else if (Status.isAd && Status.foreign) sb.append("pub, mais un autre son joue : son laissé");
-            else if (Status.isAd) sb.append("pub (laissée audible)");
+            else if (Status.isAd && Status.playing && Status.foreign) sb.append("pub, mais un autre son joue : son laissé");
+            else if (Status.isAd && Status.playing) sb.append("pub (laissée audible)");
+            else if (!Status.playing) sb.append("⏸ en pause");
             else {
-                sb.append(Status.playing ? "▶ " : "⏸ ");
-                if (!TextUtils.isEmpty(Status.artist)) sb.append(Status.artist).append(" – ");
+                sb.append("▶ ");
+                if (!AdRules.isPlaceholder(Status.artist)) sb.append(Status.artist).append(" – ");
                 sb.append(Status.title);
             }
         }

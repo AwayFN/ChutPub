@@ -20,6 +20,31 @@ final class Prefs {
     static boolean protectOthers(Context c) { return p(c).getBoolean("protect_others", true); }
     static void setProtectOthers(Context c, boolean v) { p(c).edit().putBoolean("protect_others", v).apply(); }
 
+    /** Notification permanente "ChutPub actif / Pub coupée" (pour le voir travailler). */
+    static boolean showNotification(Context c) { return p(c).getBoolean("show_notification", true); }
+    static void setShowNotification(Context c, boolean v) { p(c).edit().putBoolean("show_notification", v).apply(); }
+
+    static boolean notificationAsked(Context c) { return p(c).getBoolean("notification_asked", false); }
+    static void setNotificationAsked(Context c) { p(c).edit().putBoolean("notification_asked", true).apply(); }
+
+    // --- nombre de pubs coupées aujourd'hui ---
+
+    private static int today() {
+        java.util.Calendar cal = java.util.Calendar.getInstance();
+        return cal.get(java.util.Calendar.YEAR) * 10000 + (cal.get(java.util.Calendar.MONTH) + 1) * 100
+                + cal.get(java.util.Calendar.DAY_OF_MONTH);
+    }
+
+    static int adsToday(Context c) {
+        SharedPreferences sp = p(c);
+        return sp.getInt("count_day", 0) == today() ? sp.getInt("count", 0) : 0;
+    }
+
+    static void countAd(Context c) {
+        int n = adsToday(c) + 1;
+        p(c).edit().putInt("count_day", today()).putInt("count", n).apply();
+    }
+
     // --- état de sécurité (écrit tout de suite sur le disque avec commit) ---
 
     static VolumeLogic.Store store(Context c) {

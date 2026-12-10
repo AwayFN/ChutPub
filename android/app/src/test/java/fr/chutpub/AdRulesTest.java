@@ -45,4 +45,30 @@ public class AdRulesTest {
         assertFalse(AdRules.isTarget("com.whatsapp"));
         assertFalse(AdRules.isTarget(null));
     }
+
+    @Test public void placeholders() {
+        assertTrue(AdRules.isPlaceholder("—"));
+        assertTrue(AdRules.isPlaceholder(" - "));
+        assertTrue(AdRules.isPlaceholder(""));
+        assertTrue(AdRules.isPlaceholder(null));
+        assertFalse(AdRules.isPlaceholder("La Luna"));
+        assertFalse(AdRules.isPlaceholder("-M-"));
+    }
+
+    @Test public void likelyAds() {
+        // Ni titre ni artiste (« — ») : comme sur Spotify PC pendant une pub.
+        assertTrue(AdRules.isLikelyAd(S, "—", "", 0, null));
+        assertTrue(AdRules.isLikelyAd(S, "", "", 0, new String[]{"", "", ""}));
+        assertTrue(AdRules.isLikelyAd(S, "—", "", 0, new String[]{"Une marque", "", ""}));   // la notification ne montre pas d'artiste
+        assertTrue(AdRules.isLikelyAd(D, "", "", 0, null));
+        // Spotify : pas d'artiste + durée de pub.
+        assertTrue(AdRules.isLikelyAd(S, "Une marque", "", 30_000, null));
+        // Pas des pubs :
+        assertFalse(AdRules.isLikelyAd(S, "La Luna", "Mr. Tape", 30_000, null));
+        assertFalse(AdRules.isLikelyAd(S, "Une marque", "", 200_000, null));        // trop long pour une pub
+        assertFalse(AdRules.isLikelyAd(S, "Une marque", "", 0, null));              // durée inconnue
+        assertFalse(AdRules.isLikelyAd(S, "", "", 0, new String[]{"La Luna", "Mr. Tape", ""})); // la notification montre une chanson
+        assertFalse(AdRules.isLikelyAd(D, "Intro", "", 30_000, null));              // règle de durée : Spotify seulement
+        assertFalse(AdRules.isLikelyAd("com.whatsapp", "", "", 0, null));
+    }
 }

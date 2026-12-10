@@ -1,4 +1,5 @@
-// ChutPub pour Windows - point d'entrée : une icône près de l'horloge, rien d'autre à faire.
+// ChutPub pour Windows - point d'entrée.
+// Un double-clic ouvre la fenêtre de ChutPub ; il continue ensuite en arrière-plan (icône près de l'horloge).
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -13,8 +14,8 @@ using Microsoft.Win32;
 [assembly: System.Reflection.AssemblyTitle("ChutPub")]
 [assembly: System.Reflection.AssemblyProduct("ChutPub")]
 [assembly: System.Reflection.AssemblyDescription("Coupe le son de Spotify / Deezer pendant les pubs")]
-[assembly: System.Reflection.AssemblyVersion("1.0.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.0.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.1.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.1.0.0")]
 
 namespace ChutPub
 {
@@ -45,22 +46,26 @@ namespace ChutPub
                 return Diagnostics.TestVolume();
             }
 
-            bool created;
-            using (var mutex = new Mutex(true, @"Local\ChutPub.UneSeuleFois", out created))
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+
+            if (args.Length == 2 && args[0] == "--capture-fenetre")
             {
-                if (!created)
-                {
-                    MessageBox.Show("ChutPub est déjà lancé.\n\nCherche son icône près de l'horloge (clique sur ^ si tu ne la vois pas).",
-                        "ChutPub", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                    return 0;
-                }
-                Application.EnableVisualStyles();
-                Application.SetCompatibleTextRenderingDefault(false);
+                // Mode de test : dessine la fenêtre dans plusieurs états, sans rien lancer.
+                Settings.Load();
+                return WindowCapture.Run(args[1]);
+            }
+
+            if (!SingleInstance.Acquire()) return 0;
+            try
+            {
                 Settings.Load();
                 bool fromStartup = Array.IndexOf(args, "--demarrage") >= 0;
-                var ctx = new TrayContext(fromStartup);
-                Application.Run(ctx);
-                GC.KeepAlive(mutex);
+                Application.Run(new TrayContext(fromStartup));
+            }
+            finally
+            {
+                SingleInstance.Release();
             }
             return 0;
         }
@@ -74,10 +79,17 @@ namespace ChutPub
         readonly ToolStripMenuItem statusSpotify = new ToolStripMenuItem("Spotify : en attente...");
         readonly ToolStripMenuItem statusDeezer = new ToolStripMenuItem("Deezer : en attente...");
         readonly ToolStripMenuItem enabledItem = new ToolStripMenuItem("Couper les pubs");
+        readonly ToolStripMenuItem alertsItem = new ToolStripMenuItem("Alerte à chaque pub coupée");
         readonly ToolStripMenuItem autoStartItem = new ToolStripMenuItem("Lancer avec Windows");
         readonly ToolStripMenuItem rampMenu = new ToolStripMenuItem("Remontée du son");
         readonly Icon iconOn = Logo.MakeIcon(false), iconMuted = Logo.MakeIcon(true);
+        readonly Dictionary<Player, bool> wasSilenced = new Dictionary<Player, bool>();
+        readonly bool firstRun;
+        MainForm main;
+        ToastForm toast;
         LogForm logForm;
+        List<PlayerStatus> lastStatuses;
+        int mutedCount;
         bool exiting;
 
         public TrayContext(bool fromStartup)
@@ -86,43 +98,31 @@ namespace ChutPub
 
             statusSpotify.Enabled = false;
             statusDeezer.Enabled = false;
-            enabledItem.Checked = Settings.Enabled;
-            enabledItem.Click += delegate
-            {
-                Settings.Enabled = !Settings.Enabled;
-                enabledItem.Checked = Settings.Enabled;
-                Settings.Save();
-                Log.Write(Settings.Enabled ? "Coupure des pubs activée" : "Coupure des pubs désactivée");
-                UpdateTooltip(null);
-            };
-
+            enabledItem.Click += delegate { SetEnabled(!Settings.Enabled); };
+            alertsItem.Click += delegate { SetAlerts(!Settings.AdAlerts); };
             AddRamp("Rapide (1,5 s)", 1500);
             AddRamp("Normale (3 s)", 3000);
             AddRamp("Lente (6 s)", 6000);
-
-            autoStartItem.Click += delegate
-            {
-                Settings.AutoStart = !Settings.AutoStart;
-                autoStartItem.Checked = Settings.AutoStart;
-            };
+            autoStartItem.Click += delegate { SetAutoStart(!Settings.AutoStart); };
 
             var menu = new ContextMenuStrip();
-            var title = new ToolStripMenuItem("ChutPub");
-            title.Enabled = false;
-            title.Font = new Font(title.Font, FontStyle.Bold);
-            menu.Items.Add(title);
+            var open = new ToolStripMenuItem("Ouvrir ChutPub");
+            open.Font = new Font(open.Font, FontStyle.Bold);
+            open.Click += delegate { ShowMain(); };
+            menu.Items.Add(open);
             menu.Items.Add(statusSpotify);
             menu.Items.Add(statusDeezer);
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(enabledItem);
             menu.Items.Add(rampMenu);
+            menu.Items.Add(alertsItem);
             menu.Items.Add(autoStartItem);
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("Voir le journal", null, delegate { ShowLog(); });
             menu.Items.Add("Page du projet (aide)", null, delegate { OpenUrl(Program.ProjectUrl); });
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("Quitter ChutPub", null, delegate { ExitApp(); });
-            menu.Opening += delegate { autoStartItem.Checked = Settings.AutoStart; };
+            menu.Opening += delegate { SyncMenu(); };
 
             tray.Icon = iconOn;
             tray.Text = "ChutPub : actif";
@@ -130,24 +130,18 @@ namespace ChutPub
             tray.Visible = true;
             tray.MouseClick += delegate(object s, MouseEventArgs e)
             {
-                if (e.Button == MouseButtons.Left) ShowStatusBalloon();
+                if (e.Button == MouseButtons.Left) ShowMain();
             };
+            tray.BalloonTipClicked += delegate { ShowMain(); };
 
-            if (!Settings.FirstRunDone)
+            firstRun = !Settings.FirstRunDone;
+            if (firstRun)
             {
                 Settings.FirstRunDone = true;
                 Settings.Save();
                 Settings.AutoStart = true; // pour qu'il marche aussi après un redémarrage du PC
-                tray.ShowBalloonTip(8000, "ChutPub est lancé",
-                    "Il tourne en arrière-plan (icône près de l'horloge). Pendant une pub Spotify ou Deezer, seul le son de l'appli de musique est coupé : tes autres sons restent normaux.",
-                    ToolTipIcon.Info);
             }
-            else
-            {
-                Settings.RefreshAutoStartPath();
-                if (!fromStartup)
-                    tray.ShowBalloonTip(4000, "ChutPub est actif", "Les pubs Spotify / Deezer seront coupées automatiquement.", ToolTipIcon.Info);
-            }
+            else Settings.RefreshAutoStartPath();
 
             engine.StatusChanged += OnStatus;
             SystemEvents.SessionEnding += delegate { engine.RestoreAll(); };
@@ -162,22 +156,128 @@ namespace ChutPub
                 Log.Write("Erreur dans l'interface : " + e.Exception.Message);
             };
             engine.Start();
+
+            // Une autre copie de ChutPub demande d'afficher la fenêtre, ou de se fermer (mise à jour).
+            SingleInstance.Listen(
+                delegate { ui.Post(delegate { ShowMain(); }, null); },
+                delegate { ui.Post(delegate { Log.Write("Fermeture pour laisser la place à une nouvelle version"); ExitApp(); }, null); });
+
+            if (!fromStartup) ShowMain();
         }
 
         void AddRamp(string label, int ms)
         {
             var item = new ToolStripMenuItem(label);
-            item.Checked = Settings.RampMs == ms;
-            item.Click += delegate
-            {
-                Settings.RampMs = ms;
-                Settings.Save();
-                foreach (ToolStripMenuItem other in rampMenu.DropDownItems) other.Checked = other == item;
-            };
+            item.Tag = ms;
+            item.Click += delegate { SetRamp(ms); };
             rampMenu.DropDownItems.Add(item);
         }
 
-        List<PlayerStatus> lastStatuses;
+        // ------------------------------------------------------------------ réglages (menu et fenêtre)
+
+        void SetEnabled(bool on)
+        {
+            if (Settings.Enabled != on)
+            {
+                Settings.Enabled = on;
+                Settings.Save();
+                Log.Write(on ? "Coupure des pubs activée" : "Coupure des pubs désactivée");
+            }
+            SyncAll();
+        }
+
+        void SetRamp(int ms)
+        {
+            Settings.RampMs = ms;
+            Settings.Save();
+            SyncAll();
+        }
+
+        void SetAlerts(bool on)
+        {
+            Settings.AdAlerts = on;
+            Settings.Save();
+            SyncAll();
+        }
+
+        void SetAutoStart(bool on)
+        {
+            Settings.AutoStart = on;
+            SyncAll();
+        }
+
+        void SyncMenu()
+        {
+            enabledItem.Checked = Settings.Enabled;
+            alertsItem.Checked = Settings.AdAlerts;
+            autoStartItem.Checked = Settings.AutoStart;
+            foreach (ToolStripMenuItem it in rampMenu.DropDownItems) it.Checked = (int)it.Tag == Settings.RampMs;
+        }
+
+        void SyncAll()
+        {
+            SyncMenu();
+            if (main != null && !main.IsDisposed)
+            {
+                main.SyncSettings();
+                main.ShowStatus(lastStatuses, mutedCount);
+            }
+            UpdateTooltip(null);
+        }
+
+        // ------------------------------------------------------------------ fenêtres
+
+        void ShowMain()
+        {
+            if (exiting) return;
+            if (main == null || main.IsDisposed)
+            {
+                main = new MainForm(firstRun);
+                main.CutAdsToggled += SetEnabled;
+                main.RampChosen += SetRamp;
+                main.AutoStartToggled += SetAutoStart;
+                main.AlertsToggled += SetAlerts;
+                main.LogClicked += ShowLog;
+                main.HelpClicked += delegate { OpenUrl(Program.ProjectUrl); };
+                main.QuitClicked += ExitApp;
+                main.HiddenByUser += OnMainHidden;
+                main.SyncSettings();
+                main.ShowStatus(lastStatuses, mutedCount);
+            }
+            main.Bring();
+        }
+
+        void OnMainHidden()
+        {
+            if (Settings.CloseTipShown) return;
+            Settings.CloseTipShown = true;
+            Settings.Save();
+            tray.ShowBalloonTip(6000, "ChutPub continue en arrière-plan",
+                "Les pubs seront coupées même fenêtre fermée. Pour la rouvrir : clique sur l'icône violette près de l'horloge.",
+                ToolTipIcon.Info);
+        }
+
+        void ShowLog()
+        {
+            if (logForm == null || logForm.IsDisposed) logForm = new LogForm(Logo.MakeIcon(false));
+            logForm.RefreshText();
+            logForm.Show();
+            logForm.WindowState = FormWindowState.Normal;
+            logForm.Activate();
+        }
+
+        void ShowToast(string title, string text)
+        {
+            if (ToastForm.UserIsBusy()) return;
+            if (toast == null || toast.IsDisposed)
+            {
+                toast = new ToastForm();
+                toast.Clicked += ShowMain;
+            }
+            toast.Popup(title, text, true);
+        }
+
+        // ------------------------------------------------------------------ état en direct
 
         void OnStatus(List<PlayerStatus> statuses)
         {
@@ -191,25 +291,23 @@ namespace ChutPub
             bool anySilenced = false;
             foreach (var s in statuses)
             {
-                string text = Describe(s);
-                if (s.Player == Player.Spotify) statusSpotify.Text = text; else statusDeezer.Text = text;
+                string text = s.Player + " : " + StatusText.Of(s);
+                if (s.Player == Player.Spotify) statusSpotify.Text = text.Replace("&", "&&");
+                else statusDeezer.Text = text.Replace("&", "&&");
                 if (s.Silenced) anySilenced = true;
+
+                bool before;
+                wasSilenced.TryGetValue(s.Player, out before);
+                if (s.Silenced && !before)
+                {
+                    mutedCount++;
+                    if (Settings.AdAlerts) ShowToast(TrayText.ToastTitle(s.Player), TrayText.ToastText(mutedCount));
+                }
+                wasSilenced[s.Player] = s.Silenced;
             }
             tray.Icon = anySilenced ? iconMuted : iconOn;
             UpdateTooltip(statuses);
-        }
-
-        static string Describe(PlayerStatus s)
-        {
-            string name = s.Player.ToString();
-            if (!s.Running) return name + " : pas lancé";
-            if (s.Silenced) return name + " : pub détectée, son coupé";
-            if (s.Ramping) return name + " : fin de la pub, le son remonte...";
-            string track = s.Title;
-            if (!string.IsNullOrEmpty(s.Artist)) track = s.Artist + " - " + s.Title;
-            if (track.Length > 60) track = track.Substring(0, 57) + "...";
-            if (s.IsAd) return name + " : pub (laissée audible)";
-            return name + (s.Playing ? " : ▶ " : " : ⏸ ") + (track.Length > 0 ? track : "en pause");
+            if (main != null && !main.IsDisposed) main.ShowStatus(statuses, mutedCount);
         }
 
         void UpdateTooltip(List<PlayerStatus> statuses)
@@ -219,28 +317,12 @@ namespace ChutPub
             if (!Settings.Enabled) t = "ChutPub : en pause (pubs non coupées)";
             else
             {
-                t = "ChutPub : actif";
+                t = "ChutPub : actif, " + mutedCount + " pub(s) coupée(s)";
                 if (statuses != null)
                     foreach (var s in statuses) if (s.Silenced) t = "ChutPub : pub " + s.Player + " coupée";
             }
             if (t.Length > 63) t = t.Substring(0, 63);
             tray.Text = t;
-        }
-
-        void ShowStatusBalloon()
-        {
-            string msg = statusSpotify.Text + "\n" + statusDeezer.Text;
-            if (!Settings.Enabled) msg = "Coupure des pubs désactivée (clic droit pour la réactiver).\n" + msg;
-            tray.ShowBalloonTip(4000, "ChutPub", msg, ToolTipIcon.None);
-        }
-
-        void ShowLog()
-        {
-            if (logForm == null || logForm.IsDisposed) logForm = new LogForm(Logo.MakeIcon(false));
-            logForm.RefreshText();
-            logForm.Show();
-            logForm.WindowState = FormWindowState.Normal;
-            logForm.Activate();
         }
 
         static void OpenUrl(string url)
@@ -251,6 +333,8 @@ namespace ChutPub
         void ExitApp()
         {
             Shutdown();
+            if (main != null && !main.IsDisposed) main.CloseForReal();
+            if (toast != null && !toast.IsDisposed) toast.Dispose();
             ExitThread();
         }
 
@@ -261,6 +345,19 @@ namespace ChutPub
             engine.Stop(); // remet tout de suite les volumes
             tray.Visible = false;
             tray.Dispose();
+        }
+    }
+
+    static class TrayText
+    {
+        public static string ToastTitle(Player p)
+        {
+            return "Pub coupée sur " + p;
+        }
+
+        public static string ToastText(int count)
+        {
+            return "Le son revient tout seul à la fin · " + (count == 1 ? "1re pub coupée" : count + "e pub coupée");
         }
     }
 
@@ -282,9 +379,11 @@ namespace ChutPub
             close.Click += delegate { Hide(); };
             var refresh = new Button { Text = "Actualiser", AutoSize = true };
             refresh.Click += delegate { RefreshText(); };
+            var copy = new Button { Text = "Copier", AutoSize = true };
+            copy.Click += delegate { try { Clipboard.SetText(box.Text); } catch { } };
             var folder = new Button { Text = "Ouvrir le dossier", AutoSize = true };
             folder.Click += delegate { try { Process.Start("explorer.exe", "\"" + Paths.Folder + "\""); } catch { } };
-            bar.Controls.Add(close); bar.Controls.Add(refresh); bar.Controls.Add(folder);
+            bar.Controls.Add(close); bar.Controls.Add(refresh); bar.Controls.Add(copy); bar.Controls.Add(folder);
             Controls.Add(box);
             Controls.Add(bar);
             FormClosing += delegate(object s, FormClosingEventArgs e)
@@ -314,7 +413,7 @@ namespace ChutPub
                 float s = size;
                 Color c1 = muted ? Color.FromArgb(255, 239, 68, 68) : Color.FromArgb(255, 124, 77, 255);
                 Color c2 = muted ? Color.FromArgb(255, 185, 28, 28) : Color.FromArgb(255, 79, 70, 229);
-                using (var path = Rounded(new RectangleF(s * 0.03f, s * 0.03f, s * 0.94f, s * 0.94f), s * 0.24f))
+                using (var path = RoundedPath(new RectangleF(s * 0.03f, s * 0.03f, s * 0.94f, s * 0.94f), s * 0.24f))
                 using (var bg = new LinearGradientBrush(new PointF(0, 0), new PointF(s, s), c1, c2))
                     g.FillPath(bg, path);
 
@@ -342,7 +441,7 @@ namespace ChutPub
             return bmp;
         }
 
-        static GraphicsPath Rounded(RectangleF r, float radius)
+        public static GraphicsPath RoundedPath(RectangleF r, float radius)
         {
             float d = radius * 2;
             var p = new GraphicsPath();

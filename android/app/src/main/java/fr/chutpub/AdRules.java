@@ -98,4 +98,37 @@ public final class AdRules {
         }
         return false;
     }
+
+    private static final String PLACEHOLDER_CHARS = "-‐‑‒–—―−·•._…";
+
+    /** Champ vide, ou juste un tiret comme « — » : ce que Spotify affiche quand ce n'est pas un vrai morceau (pub). */
+    public static boolean isPlaceholder(String s) {
+        if (s == null) return true;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (Character.isWhitespace(c)) continue;
+            if (PLACEHOLDER_CHARS.indexOf(c) < 0) return false;
+        }
+        return true;
+    }
+
+    /** Durée maximale d'une pub pour la règle "pas d'artiste" (les pubs durent 15 à 60 s). */
+    public static final long MAX_AD_DURATION_MS = 65_000;
+
+    /**
+     * Indice PROBABLE de pub (à confirmer par un court délai, voir AdMuteService) :
+     * - l'appli joue mais n'affiche ni titre ni artiste (« — » ou vide) : une vraie chanson en a toujours
+     *   (sauf si la notification de lecture montre, elle, un titre ET un artiste : c'est alors une chanson) ;
+     * - Spotify : pas d'artiste et une durée de pub (65 s maximum).
+     * @param durationMs durée annoncée du morceau (0 si inconnue)
+     * @param notifTexts titre et texte de la notification de lecture (peut être null)
+     */
+    public static boolean isLikelyAd(String pkg, String title, String artist, long durationMs, String[] notifTexts) {
+        if (!isTarget(pkg)) return false;
+        boolean notificationShowsSong = notifTexts != null && notifTexts.length >= 2
+                && !isPlaceholder(notifTexts[0]) && !isPlaceholder(notifTexts[1]);
+        if (isPlaceholder(title) && isPlaceholder(artist)) return !notificationShowsSong;
+        return isSpotify(pkg) && isPlaceholder(artist)
+                && durationMs > 0 && durationMs <= MAX_AD_DURATION_MS;
+    }
 }

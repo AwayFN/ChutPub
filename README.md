@@ -17,11 +17,17 @@ Pour PC Windows et téléphone Android. Gratuit, sans compte, rien n'est envoyé
 2. Double-clique sur `ChutPub-Windows.exe`. Rien d'autre à installer.
 3. Windows peut afficher **« Windows a protégé votre ordinateur »** : c'est normal pour une petite appli gratuite sans certificat payant.
    Clique sur **Informations complémentaires** puis **Exécuter quand même**.
-4. C'est tout : une icône violette 🔊 apparaît près de l'horloge (clique sur **^** si tu ne la vois pas).
-   ChutPub se relance tout seul quand tu allumes le PC.
+4. La **fenêtre de ChutPub** s'ouvre. Elle montre en direct ce qu'il fait :
+   « Actif : Spotify surveillé », « Pub en cours : son de Spotify coupé », « Fin de la pub : le son remonte »,
+   et le nombre de pubs coupées.
+5. Tu peux fermer la fenêtre : ChutPub **continue en arrière-plan** (icône violette 🔊 près de l'horloge, clique sur **^** si tu ne la vois pas).
+   Pour la rouvrir : clique sur l'icône, ou relance ChutPub. Il se relance tout seul quand tu allumes le PC.
 
-**Clic droit sur l'icône** pour : voir ce qui joue, mettre en pause la coupure, choisir la vitesse de remontée du son,
-désactiver le lancement avec Windows, voir le journal, ou quitter.
+**Pour le voir travailler** : à chaque pub coupée, une petite alerte « Pub coupée sur Spotify » apparaît en bas à droite de l'écran
+(jamais pendant un jeu ou une vidéo en plein écran), et l'icône près de l'horloge devient **rouge** pendant la pub.
+
+Dans la fenêtre (ou **clic droit sur l'icône**) tu peux : mettre en pause la coupure, choisir la vitesse de remontée du son,
+couper les alertes, désactiver le lancement avec Windows, voir le journal, ou quitter.
 
 > Marche avec l'appli **Spotify** et l'appli **Deezer** pour Windows (version classique ou Microsoft Store).
 > Les lecteurs dans un navigateur (open.spotify.com, deezer.com) ne sont pas gérés exprès : couper le navigateur couperait aussi tes autres onglets.
@@ -45,7 +51,12 @@ désactiver le lancement avec Windows, voir le journal, ou quitter.
    - Sur Android 13 et plus, si c'est grisé (« paramètre restreint ») : l'appli t'explique quoi faire en 3 touches
      (Infos de l'appli → ⋮ → **Autoriser les paramètres restreints**).
 4. (Conseillé) Touche **Ne pas limiter ChutPub** (étape 2) pour que le téléphone ne l'arrête pas.
-5. Terminé : tu peux fermer l'appli, elle continue de marcher en arrière-plan, même après un redémarrage.
+5. Accepte quand le téléphone demande d'**autoriser les notifications** (étape 3) : c'est pour la notification d'état.
+6. Terminé : tu peux fermer l'appli, elle continue de marcher en arrière-plan, même après un redémarrage.
+
+**Pour le voir travailler** : une petite notification (sans son) reste dans le volet du téléphone :
+« ChutPub actif · 3 pubs coupées aujourd'hui », puis « 🔇 Pub coupée (Spotify) » pendant une pub.
+Tu peux la masquer dans l'appli.
 
 Le bouton **Tester** coupe le son 2 secondes puis le fait remonter : pratique pour vérifier que tout marche.
 
@@ -54,6 +65,13 @@ Le bouton **Tester** coupe le son 2 secondes puis le fait remonter : pratique po
 ## ⚙️ Comment ça marche
 
 ChutPub regarde en permanence ce que joue Spotify / Deezer (titre, artiste, indicateurs de pub).
+Il reconnaît une pub quand :
+
+- le titre, l'artiste ou la notification affichent « Publicité », « Advertisement » (ou l'équivalent dans une autre langue) ;
+- l'artiste affiché est « Spotify » ou « Deezer », ou l'identifiant du morceau est celui d'une pub ;
+- l'appli joue **sans titre ni artiste** (Spotify n'affiche qu'un tiret « — » pendant ses pubs sur PC).
+  Une vraie chanson a toujours un titre et un artiste. Cet indice doit durer une demi-seconde, pour ne pas confondre avec un changement de morceau.
+
 Quand c'est une pub :
 
 | | Windows | Android |
@@ -66,6 +84,7 @@ Quand c'est une pub :
 ### Les cas pièges qui sont gérés
 
 - **Vocal d'un ami, vidéo, GPS pendant une pub** : sur PC rien n'est touché ; sur Android le son revient immédiatement.
+- **Une appli qui garde un lecteur audio ouvert en silence** (fréquent sur Android) : elle n'empêche plus la coupure. Seuls les sons qui **démarrent pendant la pub** font revenir le son.
 - **Tu touches au volume pendant une pub** : ChutPub te laisse faire et ne recoupe pas cette pub.
 - **Tu mets en pause pendant une pub** : sur Android le son revient (rien ne joue de toute façon).
 - **Plusieurs pubs à la suite** : reste coupé, puis remonte une seule fois à la fin.
@@ -80,14 +99,15 @@ Quand c'est une pub :
 ### Limites honnêtes
 
 - Spotify et Deezer peuvent changer leur façon d'afficher les pubs. Si une pub passe sans être coupée,
-  ouvre le **journal** (clic droit sur l'icône sur PC, en bas de l'écran sur Android) et ouvre une *issue* avec ce qu'il affiche.
-- La détection Spotify est la mieux testée. Celle de Deezer utilise les mêmes indices (titre « Publicité », artiste « Deezer »...).
-- Si les pubs ne sont **jamais** coupées sur ton téléphone, désactive « Ne jamais couper les autres sons » (certains téléphones ont une appli qui joue du silence en permanence).
+  ouvre le **journal** (bouton « Voir le journal » dans la fenêtre sur PC, en bas de l'écran sur Android) : il note exactement
+  ce que Spotify / Deezer affichent. Ouvre une *issue* avec ces lignes.
+- La détection Spotify est la mieux testée. Celle de Deezer utilise les mêmes indices (titre « Publicité », artiste « Deezer », aucun titre...).
+- Sur Android, si le journal dit « un autre son joue » alors que rien d'autre ne joue, désactive « Ne jamais couper les autres sons ».
 - ChutPub **coupe le son** des pubs, il ne les bloque pas : Spotify / Deezer continuent de les diffuser.
 
 ## 🔄 Mises à jour
 
-- **Windows** : télécharge la nouvelle version, quitte l'ancienne (clic droit → Quitter) et lance la nouvelle.
+- **Windows** : télécharge la nouvelle version et lance-la : elle ferme l'ancienne et prend sa place toute seule.
 - **Android** : refais l'étape Play Protect ci-dessus si le blocage réapparaît.
   Si l'installation de la nouvelle version est refusée, désinstalle l'ancienne d'abord
   (chaque version est signée automatiquement par GitHub). Le propriétaire du dépôt peut ajouter une clé fixe

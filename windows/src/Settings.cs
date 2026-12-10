@@ -30,6 +30,8 @@ namespace ChutPub
         public static volatile bool Enabled = true;
         public static volatile int RampMs = 3000;
         public static bool FirstRunDone;
+        public static bool AdAlerts = true;     // petite alerte en bas à droite à chaque pub coupée
+        public static bool CloseTipShown;       // l'astuce "ChutPub continue en arrière-plan" a déjà été montrée
 
         public static void Load()
         {
@@ -44,6 +46,8 @@ namespace ChutPub
                     if (k == "actif") Enabled = v != "0";
                     else if (k == "remontee_ms") { int ms; if (int.TryParse(v, out ms) && ms >= 0 && ms <= 20000) RampMs = ms; }
                     else if (k == "premier_lancement_fait") FirstRunDone = v == "1";
+                    else if (k == "alerte_pub") AdAlerts = v != "0";
+                    else if (k == "astuce_fermeture_vue") CloseTipShown = v == "1";
                 }
             }
             catch (Exception e) { Log.Write("Réglages illisibles : " + e.Message); }
@@ -56,7 +60,9 @@ namespace ChutPub
                 File.WriteAllText(Paths.SettingsFile,
                     "actif=" + (Enabled ? "1" : "0") + "\r\n" +
                     "remontee_ms=" + RampMs + "\r\n" +
-                    "premier_lancement_fait=" + (FirstRunDone ? "1" : "0") + "\r\n", Encoding.UTF8);
+                    "premier_lancement_fait=" + (FirstRunDone ? "1" : "0") + "\r\n" +
+                    "alerte_pub=" + (AdAlerts ? "1" : "0") + "\r\n" +
+                    "astuce_fermeture_vue=" + (CloseTipShown ? "1" : "0") + "\r\n", Encoding.UTF8);
             }
             catch (Exception e) { Log.Write("Impossible d'enregistrer les réglages : " + e.Message); }
         }

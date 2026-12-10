@@ -169,7 +169,9 @@ public class AdMuteService extends NotificationListenerService {
 
         Status.serviceConnected = true;
         Status.log("ChutPub actif" + (trackerUsable ? "" : " (protection des autres sons limitée sur ce téléphone)"));
+        lastStatusSig = "";
         evaluate();
+        StatusNotification.update(this);
     }
 
     @Override
@@ -198,6 +200,7 @@ public class AdMuteService extends NotificationListenerService {
         Status.serviceConnected = false;
         Status.silenced = false;
         Status.ramping = false;
+        try { StatusNotification.cancel(this); } catch (Exception ignored) { }
         Status.log("ChutPub arrêté (son rendu)");
     }
 
@@ -291,18 +294,26 @@ public class AdMuteService extends NotificationListenerService {
         evaluate();
     }
 
+    /** Un indice "probable" de pub (pas de titre ni d'artiste...) doit durer ce temps avant de couper. */
+    private static final long LIKELY_DELAY_MS = 600;
+    private long likelySince = 0;
+    private long adStart = 0;
+    private boolean lastAd, lastSilenced, foreignLogged;
+    private String lastLine = "";
+
     void evaluate() {
         if (!connected || logic == null) return;
         long now = SystemClock.elapsedRealtime();
 
-        String app = "", title = "", artist = "";
-        boolean playing = false, isAd = false;
+        String app = "", title = "", artist = "", details = "";
+        boolean playing = false, strong = false, likely = false;
         for (Watched w : watched) {
             MediaController c = w.controller;
             try {
                 MediaController.PlaybackInfo info = c.getPlaybackInfo();
                 // Spotify Connect / Chromecast : le son sort d'un autre appareil, rien à couper ici.
                 if (info != null && info.getPlaybackType() == MediaController.PlaybackInfo.PLAYBACK_TYPE_REMOTE) continue;
+                String pkg = c.getPackageName();
                 boolean p = isPlayingState(safeState(c));
                 MediaMetadata md = safeMetadata(c);
                 String t = md == null ? "" : first(md.getString(MediaMetadata.METADATA_KEY_TITLE), md.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE));
@@ -310,28 +321,65 @@ public class AdMuteService extends NotificationListenerService {
                 String album = md == null ? "" : str(md.getString(MediaMetadata.METADATA_KEY_ALBUM));
                 String mediaId = md == null ? null : md.getString(MediaMetadata.METADATA_KEY_MEDIA_ID);
                 long flag = md == null ? 0 : md.getLong(AdRules.METADATA_KEY_ADVERTISEMENT);
-                boolean ad = AdRules.isAd(c.getPackageName(), flag, mediaId, t, a, album, notifTexts.get(c.getPackageName()));
+                long duration = md == null ? 0 : md.getLong(MediaMetadata.METADATA_KEY_DURATION);
+                String[] nt = notifTexts.get(pkg);
+                boolean s = AdRules.isAd(pkg, flag, mediaId, t, a, album, nt);
+                boolean l = !s && AdRules.isLikelyAd(pkg, t, a, duration, nt);
                 // On retient en priorité le lecteur qui joue (et une pub avant une chanson).
-                boolean better = app.isEmpty() || (p && !playing) || (p == playing && ad && !isAd);
+                int score = s ? 2 : l ? 1 : 0, bestScore = strong ? 2 : likely ? 1 : 0;
+                boolean better = app.isEmpty() || (p && !playing) || (p == playing && score > bestScore);
                 if (better) {
-                    app = AdRules.isSpotify(c.getPackageName()) ? "Spotify" : "Deezer";
-                    title = t; artist = a; playing = p; isAd = ad;
+                    app = AdRules.isSpotify(pkg) ? "Spotify" : "Deezer";
+                    title = t; artist = a; playing = p; strong = s; likely = l;
+                    details = describe(app, p, t, a, album, duration, mediaId, flag, nt);
                 }
             } catch (Exception ignored) { }
         }
 
+        // Indice probable : il doit durer un court instant (sauf si une pub est déjà en cours).
+        if (likely) { if (likelySince == 0) likelySince = now; } else likelySince = 0;
+        boolean likelyConfirmed = likely && (lastAd || now - likelySince >= LIKELY_DELAY_MS);
+        boolean isAd = strong || likelyConfirmed;
+
         // Bouton "Tester" : 2 s de fausse pub, puis on fait comme si une chanson reprenait.
-        if (now < testUntil) { isAd = true; playing = true; title = "(test)"; if (app.isEmpty()) app = "Test"; }
+        boolean testing = now < testUntil;
+        if (testing) { isAd = true; playing = true; title = "(test)"; if (app.isEmpty()) app = "Test"; }
         else if (testUntil > 0 && now < testUntil + Prefs.rampMs(this) + 1500) { isAd = false; playing = true; }
 
-        boolean protect = Prefs.protectOthers(this);
-        boolean foreign = protect && (callActive() || (trackerUsable ? tracker.foreignActive(now) : otherAppPlaying()));
+        if (isAd && !lastAd) adStart = now;
+        if (!isAd) foreignLogged = false;
+        lastAd = isAd;
+
+        // Un AUTRE son qui démarre pendant la pub (vocal, vidéo, GPS) ou un appel : on ne coupe pas.
+        // Les lecteurs déjà actifs avant la pub jouaient avec la musique : on les ignore.
+        boolean foreign = false;
+        if (Prefs.protectOthers(this) && (isAd || logic.state() != VolumeLogic.State.NORMAL)) {
+            if (callActive()) foreign = true;
+            else if (trackerUsable) foreign = tracker.foreignActiveSince(adStart - ForeignAudioTracker.ATTRIBUTION_WINDOW_MS, now);
+            else foreign = otherAppPlaying();
+        }
+        if (isAd && playing && foreign && !foreignLogged) {
+            foreignLogged = true;
+            Status.log("Pub détectée, mais un autre son joue (vocal, vidéo, appel...) : son laissé");
+        }
+
+        // Journal : ce que l'appli de musique annonce exactement (utile si une pub passe sans être coupée).
+        String why = strong || testing ? "" : AdRules.isPlaceholder(title) ? " (ni titre ni artiste)" : " (pas d'artiste, durée de pub)";
+        String line = details.isEmpty() ? "" : details + (isAd ? "  => PUB" + why : "");
+        if (!line.isEmpty() && !line.equals(lastLine)) {
+            lastLine = line;
+            Status.log(line);
+        }
 
         try {
             logic.tick(now, Prefs.enabled(this), isAd, playing, foreign, Prefs.rampMs(this));
         } catch (Exception e) {
             Status.log("Erreur volume : " + e.getMessage());
         }
+
+        boolean silenced = logic.isSilenced();
+        if (silenced && !lastSilenced && !testing) Prefs.countAd(this);
+        lastSilenced = silenced;
 
         publish(app, title, artist, playing, isAd, foreign);
 
@@ -343,7 +391,26 @@ public class AdMuteService extends NotificationListenerService {
         else if (playing) delay = 1000;
         long pending = tracker.msUntilDecision(now);
         if (pending > 0 && (delay < 0 || pending + 20 < delay)) delay = pending + 20;
+        if (likely && !likelyConfirmed) {
+            long left = LIKELY_DELAY_MS - (now - likelySince) + 20;
+            if (delay < 0 || left < delay) delay = Math.max(20, left);
+        }
         if (delay > 0) handler.postDelayed(tick, delay);
+    }
+
+    private static String describe(String app, boolean playing, String t, String a, String album, long duration,
+                                   String mediaId, long flag, String[] nt) {
+        StringBuilder sb = new StringBuilder(app).append(playing ? " ▶ « " : " ⏸ « ").append(t).append(" »");
+        if (!a.isEmpty()) sb.append(" – ").append(a);
+        if (!album.isEmpty()) sb.append(" | album « ").append(album).append(" »");
+        if (duration > 0) sb.append(" | ").append(duration / 1000).append(" s");
+        if (mediaId != null && !mediaId.isEmpty()) {
+            String[] parts = mediaId.split(":");
+            sb.append(" | id ").append(parts.length >= 2 ? parts[0] + ":" + parts[1] : "?");
+        }
+        if (flag != 0) sb.append(" | drapeau pub ").append(flag);
+        if (nt != null && nt.length >= 2) sb.append(" | notif « ").append(nt[0]).append(" » / « ").append(nt[1]).append(" »");
+        return sb.toString();
     }
 
     private boolean callActive() {
@@ -374,18 +441,14 @@ public class AdMuteService extends NotificationListenerService {
         Status.foreign = foreign;
         Status.silenced = logic.isSilenced();
         Status.ramping = logic.isRamping();
-        String sig = app + "|" + title + "|" + artist + "|" + playing + isAd + foreign + Status.silenced + Status.ramping;
+        String sig = app + "|" + title + "|" + artist + "|" + playing + isAd + foreign + Status.silenced + Status.ramping
+                + Prefs.enabled(this) + Prefs.adsToday(this);
         if (!sig.equals(lastStatusSig)) {
-            if (!app.isEmpty() && (!Objects.equals(lastTrackLogged, app + title + artist + isAd))) {
-                lastTrackLogged = app + title + artist + isAd;
-                Status.log(app + " : « " + title + " » " + (artist.isEmpty() ? "" : "– " + artist) + (isAd ? "  => PUB" : ""));
-            }
             lastStatusSig = sig;
             Status.changed();
+            StatusNotification.update(this);
         }
     }
-
-    private String lastTrackLogged = "";
 
     // ------------------------------------------------------------------ outils
 
