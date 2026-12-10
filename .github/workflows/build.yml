@@ -33,6 +33,7 @@ jobs:
           name: ChutPub-Windows
           path: build/ChutPub-Windows.exe
           if-no-files-found: error
+          retention-days: 1
 
   android:
     name: Android (.apk)
@@ -91,6 +92,7 @@ jobs:
           name: ChutPub-Android
           path: ChutPub-Android.apk
           if-no-files-found: error
+          retention-days: 1
 
   release:
     name: Publier la version

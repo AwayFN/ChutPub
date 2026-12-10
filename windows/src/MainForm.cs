@@ -1,5 +1,5 @@
 // Fenêtre principale de ChutPub : ce qui se passe en direct + les réglages.
-// La fermer (croix) ne coupe pas ChutPub : il continue près de l'horloge.
+// ChutPub travaille tant que cette fenêtre est ouverte ou réduite. La fermer (croix) arrête complètement ChutPub.
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -25,9 +25,10 @@ namespace ChutPub
         readonly CheckBox cutBox = new CheckBox(), autoStartBox = new CheckBox(), alertBox = new CheckBox();
         readonly ComboBox rampBox = new ComboBox();
         Color cardFill = Color.FromArgb(243, 240, 255);
-        bool syncing, allowClose;
+        readonly Icon iconOn, iconMuted;
+        bool syncing, allowClose, closing, showingMuted;
 
-        /// <summary>Affiche la fenêtre sans lui donner le clavier (utilisé pour les captures de test).</summary>
+        /// <summary>Affiche la fenêtre sans lui donner le clavier (captures de test, lancement avec Windows).</summary>
         public bool QuietShow;
 
         public event Action<bool> CutAdsToggled;
@@ -37,9 +38,10 @@ namespace ChutPub
         public event Action LogClicked;
         public event Action HelpClicked;
         public event Action QuitClicked;
-        public event Action HiddenByUser;
+        /// <summary>La personne a fermé la fenêtre (croix, Alt+F4...) : ChutPub doit s'arrêter complètement.</summary>
+        public event Action ClosedByUser;
 
-        public MainForm(bool firstRun)
+        public MainForm()
         {
             using (var g = Graphics.FromHwnd(IntPtr.Zero)) k = Math.Max(1f, g.DpiX / 96f);
             width = S(400);
@@ -55,9 +57,10 @@ namespace ChutPub
             StartPosition = FormStartPosition.CenterScreen;
             AutoSize = true;
             AutoSizeMode = AutoSizeMode.GrowAndShrink;
-            KeyPreview = true;
-            try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); }
-            catch { Icon = Logo.MakeIcon(false); }
+            // Icône de la fenêtre et de la barre des tâches : elle devient rouge pendant une pub coupée.
+            iconOn = Logo.MakeIcon(false, S(32));
+            iconMuted = Logo.MakeIcon(true, S(32));
+            Icon = iconOn;
 
             var root = new TableLayoutPanel
             {
@@ -67,9 +70,6 @@ namespace ChutPub
             root.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, width));
 
             root.Controls.Add(Header());
-            if (firstRun)
-                root.Controls.Add(MakeLabel("Bienvenue ! ChutPub se lancera maintenant tout seul au démarrage de Windows.",
-                    Color.FromArgb(79, 56, 220), new Padding(0, 0, 0, S(12)), null, width));
 
             // Carte d'état (couleur selon ce qui se passe)
             card.ColumnCount = 1;
@@ -141,7 +141,8 @@ namespace ChutPub
             root.Controls.Add(autoStartBox);
 
             root.Controls.Add(MakeLabel(
-                "Tu peux fermer cette fenêtre : ChutPub continue de couper les pubs en arrière-plan (icône violette près de l'horloge). Tes autres sons ne sont jamais coupés.",
+                "ChutPub coupe les pubs tant que cette fenêtre est ouverte ou réduite (bouton —). " +
+                "Si tu la fermes, ChutPub s'arrête complètement jusqu'à ce que tu le relances. Tes autres sons ne sont jamais coupés.",
                 Soft, new Padding(0, S(14), 0, 0), null, width));
 
             // Boutons
@@ -156,12 +157,7 @@ namespace ChutPub
             var quitBtn = MakeButton("Quitter ChutPub");
             quitBtn.Anchor = AnchorStyles.Right;
             quitBtn.Margin = Padding.Empty;
-            quitBtn.Click += delegate
-            {
-                var answer = MessageBox.Show(this, "Quitter ChutPub ?\n\nLes pubs ne seront plus coupées jusqu'au prochain lancement.",
-                    "ChutPub", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2);
-                if (answer == DialogResult.Yes && QuitClicked != null) QuitClicked();
-            };
+            quitBtn.Click += delegate { if (QuitClicked != null) QuitClicked(); };
             buttons.Controls.Add(logBtn, 0, 0);
             buttons.Controls.Add(helpBtn, 1, 0);
             buttons.Controls.Add(quitBtn, 2, 0);
@@ -181,8 +177,6 @@ namespace ChutPub
             {
                 if (!syncing && rampBox.SelectedIndex >= 0 && RampChosen != null) RampChosen(RampValues[rampBox.SelectedIndex]);
             };
-            KeyDown += delegate(object s, KeyEventArgs e) { if (e.KeyCode == Keys.Escape) Close(); };
-
             ShowStatus(null, 0);
         }
 
@@ -316,6 +310,15 @@ namespace ChutPub
             cardTitle.ForeColor = ink;
             cardText.Text = text;
             if (cardFill != fill) { cardFill = fill; card.Invalidate(); }
+
+            // Visible même fenêtre réduite : icône rouge et titre « pub coupée » dans la barre des tâches.
+            bool silenced = Settings.Enabled && First(statuses, s => s.Silenced) != null;
+            if (silenced != showingMuted)
+            {
+                showingMuted = silenced;
+                Icon = silenced ? iconMuted : iconOn;
+                Text = silenced ? "ChutPub - pub coupée" : "ChutPub";
+            }
         }
 
         static PlayerStatus First(List<PlayerStatus> list, Func<PlayerStatus, bool> match)
@@ -335,10 +338,20 @@ namespace ChutPub
             TopMost = false;
         }
 
+        /// <summary>Lancement avec Windows : la fenêtre est réduite dans la barre des tâches, sans prendre le clavier.</summary>
+        public void ShowMinimized()
+        {
+            QuietShow = true;
+            WindowState = FormWindowState.Minimized;
+            if (!Visible) Show();
+            QuietShow = false;
+        }
+
+        /// <summary>Ferme la fenêtre quand ChutPub s'arrête (sans redemander l'arrêt).</summary>
         public void CloseForReal()
         {
             allowClose = true;
-            Close();
+            if (!closing) Close();
         }
 
         protected override bool ShowWithoutActivation { get { return QuietShow; } }
@@ -351,14 +364,15 @@ namespace ChutPub
 
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
-            if (!allowClose && e.CloseReason == CloseReason.UserClosing)
-            {
-                e.Cancel = true; // la croix cache la fenêtre, ChutPub continue
-                Hide();
-                if (HiddenByUser != null) HiddenByUser();
-                return;
-            }
             base.OnFormClosing(e);
+            if (!e.Cancel) closing = true;
+        }
+
+        protected override void OnFormClosed(FormClosedEventArgs e)
+        {
+            base.OnFormClosed(e);
+            // Fermer la fenêtre = quitter ChutPub (le son est remis comme avant).
+            if (!allowClose && ClosedByUser != null) ClosedByUser();
         }
     }
 
@@ -386,7 +400,7 @@ namespace ChutPub
         {
             Directory.CreateDirectory(dir);
             bool savedEnabled = Settings.Enabled;
-            string[] names = { "1-premier-lancement", "2-musique", "3-pub", "4-remontee", "5-en-pause" };
+            string[] names = { "1-attente", "2-musique", "3-pub", "4-remontee", "5-en-pause" };
             for (int i = 0; i < names.Length; i++)
             {
                 var spotify = new PlayerStatus { Player = Player.Spotify, Running = i >= 1, Playing = i >= 1, Title = "What You Know Bout Love", Artist = "Pop Smoke & Co" };
@@ -394,7 +408,7 @@ namespace ChutPub
                 if (i == 3) spotify.Ramping = true;
                 var list = new List<PlayerStatus> { spotify, new PlayerStatus { Player = Player.Deezer } };
                 Settings.Enabled = i != 4;
-                using (var f = new MainForm(i == 0))
+                using (var f = new MainForm())
                 {
                     f.QuietShow = true;
                     f.ShowInTaskbar = false;

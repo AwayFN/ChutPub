@@ -1,5 +1,5 @@
 // ChutPub pour Windows - point d'entrée.
-// Un double-clic ouvre la fenêtre de ChutPub ; il continue ensuite en arrière-plan (icône près de l'horloge).
+// Un double-clic ouvre la fenêtre de ChutPub : il coupe les pubs tant qu'elle est ouverte ou réduite, et s'arrête complètement quand on la ferme.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -14,8 +14,8 @@ using Microsoft.Win32;
 [assembly: System.Reflection.AssemblyTitle("ChutPub")]
 [assembly: System.Reflection.AssemblyProduct("ChutPub")]
 [assembly: System.Reflection.AssemblyDescription("Coupe le son de Spotify / Deezer pendant les pubs")]
-[assembly: System.Reflection.AssemblyVersion("1.1.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.1.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.2.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.2.0.0")]
 
 namespace ChutPub
 {
@@ -67,6 +67,20 @@ namespace ChutPub
             {
                 Settings.Load();
                 bool fromStartup = Array.IndexOf(args, "--demarrage") >= 0;
+                if (!Settings.AutoStartReviewed)
+                {
+                    // Depuis la 1.2, ChutPub ne s'ouvre plus tout seul avec Windows : seulement si on coche la case.
+                    // Les versions 1.0 et 1.1 l'activaient d'office : on l'enlève une seule fois.
+                    Settings.AutoStartReviewed = true;
+                    Settings.Save();
+                    if (Settings.AutoStart)
+                    {
+                        Settings.AutoStart = false;
+                        Log.Write("Lancement automatique avec Windows désactivé (coche la case dans la fenêtre pour le remettre)");
+                    }
+                    if (fromStartup) return 0; // lancé par Windows et pas par toi : ChutPub reste fermé
+                }
+                if (fromStartup && !Settings.AutoStart) return 0;
                 Application.Run(new TrayContext(fromStartup));
             }
             finally
@@ -90,7 +104,6 @@ namespace ChutPub
         readonly ToolStripMenuItem rampMenu = new ToolStripMenuItem("Remontée du son");
         readonly Icon iconOn = Logo.MakeIcon(false), iconMuted = Logo.MakeIcon(true);
         readonly Dictionary<Player, bool> wasSilenced = new Dictionary<Player, bool>();
-        readonly bool firstRun;
         MainForm main;
         ToastForm toast;
         LogForm logForm;
@@ -140,14 +153,12 @@ namespace ChutPub
             };
             tray.BalloonTipClicked += delegate { ShowMain(); };
 
-            firstRun = !Settings.FirstRunDone;
-            if (firstRun)
+            if (!Settings.FirstRunDone)
             {
                 Settings.FirstRunDone = true;
                 Settings.Save();
-                Settings.AutoStart = true; // pour qu'il marche aussi après un redémarrage du PC
             }
-            else Settings.RefreshAutoStartPath();
+            Settings.RefreshAutoStartPath(); // si la case « Lancer avec Windows » est cochée
 
             engine.StatusChanged += OnStatus;
             SystemEvents.SessionEnding += delegate { engine.RestoreAll(); };
@@ -168,7 +179,9 @@ namespace ChutPub
                 delegate { ui.Post(delegate { ShowMain(); }, null); },
                 delegate { ui.Post(delegate { Log.Write("Fermeture pour laisser la place à une nouvelle version"); ExitApp(); }, null); });
 
-            if (!fromStartup) ShowMain();
+            // ChutPub travaille tant que sa fenêtre est ouverte ou réduite ; la fermer l'arrête complètement.
+            if (fromStartup) EnsureMain().ShowMinimized(); // lancé avec Windows : réduit dans la barre des tâches
+            else ShowMain();
         }
 
         void AddRamp(string label, int ms)
@@ -233,12 +246,11 @@ namespace ChutPub
 
         // ------------------------------------------------------------------ fenêtres
 
-        void ShowMain()
+        MainForm EnsureMain()
         {
-            if (exiting) return;
             if (main == null || main.IsDisposed)
             {
-                main = new MainForm(firstRun);
+                main = new MainForm();
                 main.CutAdsToggled += SetEnabled;
                 main.RampChosen += SetRamp;
                 main.AutoStartToggled += SetAutoStart;
@@ -246,21 +258,17 @@ namespace ChutPub
                 main.LogClicked += ShowLog;
                 main.HelpClicked += delegate { OpenUrl(Program.ProjectUrl); };
                 main.QuitClicked += ExitApp;
-                main.HiddenByUser += OnMainHidden;
+                main.ClosedByUser += ExitApp; // fermer la fenêtre = quitter ChutPub
                 main.SyncSettings();
                 main.ShowStatus(lastStatuses, mutedCount);
             }
-            main.Bring();
+            return main;
         }
 
-        void OnMainHidden()
+        void ShowMain()
         {
-            if (Settings.CloseTipShown) return;
-            Settings.CloseTipShown = true;
-            Settings.Save();
-            tray.ShowBalloonTip(6000, "ChutPub continue en arrière-plan",
-                "Les pubs seront coupées même fenêtre fermée. Pour la rouvrir : clique sur l'icône violette près de l'horloge.",
-                ToolTipIcon.Info);
+            if (exiting) return;
+            EnsureMain().Bring();
         }
 
         void ShowLog()
@@ -338,7 +346,8 @@ namespace ChutPub
 
         void ExitApp()
         {
-            Shutdown();
+            if (exiting) return;
+            Shutdown(); // remet le son comme avant et enlève l'icône
             if (main != null && !main.IsDisposed) main.CloseForReal();
             if (toast != null && !toast.IsDisposed) toast.Dispose();
             ExitThread();
@@ -461,12 +470,15 @@ namespace ChutPub
 
         public static Icon MakeIcon(bool muted)
         {
-            int size = SystemInformation.SmallIconSize.Width;
-            if (size < 16) size = 16;
+            return MakeIcon(muted, Math.Max(16, SystemInformation.SmallIconSize.Width));
+        }
+
+        public static Icon MakeIcon(bool muted, int size)
+        {
             using (var bmp = Draw(size * 2, muted))
-            using (var small = new Bitmap(bmp, new Size(size, size)))
+            using (var scaled = new Bitmap(bmp, new Size(size, size)))
             {
-                IntPtr h = small.GetHicon();
+                IntPtr h = scaled.GetHicon();
                 return Icon.FromHandle(h);
             }
         }

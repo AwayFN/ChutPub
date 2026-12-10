@@ -27,6 +27,13 @@ final class Prefs {
     static boolean notificationAsked(Context c) { return p(c).getBoolean("notification_asked", false); }
     static void setNotificationAsked(Context c) { p(c).edit().putBoolean("notification_asked", true).apply(); }
 
+    /**
+     * « Arrêter ChutPub » : plus aucune coupure ni notification, même après un redémarrage du téléphone,
+     * jusqu'à la prochaine ouverture de l'appli.
+     */
+    static boolean stopped(Context c) { return p(c).getBoolean("stopped", false); }
+    static void setStopped(Context c, boolean v) { p(c).edit().putBoolean("stopped", v).commit(); }
+
     // --- nombre de pubs coupées aujourd'hui ---
 
     private static int today() {

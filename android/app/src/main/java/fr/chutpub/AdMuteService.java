@@ -2,6 +2,7 @@ package fr.chutpub;
 
 import android.app.Notification;
 import android.content.ComponentName;
+import android.content.Context;
 import android.media.AudioAttributes;
 import android.media.AudioDeviceCallback;
 import android.media.AudioDeviceInfo;
@@ -168,7 +169,8 @@ public class AdMuteService extends NotificationListenerService {
         } catch (Exception ignored) { }
 
         Status.serviceConnected = true;
-        Status.log("ChutPub actif" + (trackerUsable ? "" : " (protection des autres sons limitée sur ce téléphone)"));
+        if (Prefs.stopped(this)) Status.log("ChutPub est arrêté : ouvre l'appli pour le relancer");
+        else Status.log("ChutPub actif" + (trackerUsable ? "" : " (protection des autres sons limitée sur ce téléphone)"));
         lastStatusSig = "";
         evaluate();
         StatusNotification.update(this);
@@ -202,6 +204,32 @@ public class AdMuteService extends NotificationListenerService {
         Status.ramping = false;
         try { StatusNotification.cancel(this); } catch (Exception ignored) { }
         Status.log("ChutPub arrêté (son rendu)");
+    }
+
+    // ------------------------------------------------------------------ arrêt / relance
+
+    /**
+     * « Arrêter ChutPub » (bouton de l'appli ou de la notification) : le son est rendu tout de suite,
+     * puis ChutPub ne coupe plus rien et n'affiche plus de notification, même après un redémarrage
+     * du téléphone, jusqu'à ce qu'on rouvre l'appli.
+     */
+    static void stop(Context c) {
+        if (Prefs.stopped(c)) return;
+        Prefs.setStopped(c, true);
+        Status.log("ChutPub arrêté : il ne fera plus rien jusqu'à ce que tu rouvres l'appli");
+        AdMuteService s = instance;
+        if (s != null) s.evaluate();
+        StatusNotification.cancel(c);
+    }
+
+    /** Ouvrir l'appli relance ChutPub s'il avait été arrêté. */
+    static void restart(Context c) {
+        if (!Prefs.stopped(c)) return;
+        Prefs.setStopped(c, false);
+        Status.log("ChutPub relancé");
+        AdMuteService s = instance;
+        if (s != null) s.evaluate();
+        StatusNotification.update(c);
     }
 
     // ------------------------------------------------------------------ notifications
@@ -289,6 +317,10 @@ public class AdMuteService extends NotificationListenerService {
 
     /** Lance une fausse pub de 2 secondes (bouton "Tester" de l'écran). */
     void startTest() {
+        if (Prefs.stopped(this)) {
+            Status.log("ChutPub est arrêté : appuie d'abord sur « Relancer ChutPub »");
+            return;
+        }
         testUntil = SystemClock.elapsedRealtime() + 2000;
         Status.log("Test : fausse pub de 2 secondes");
         evaluate();
@@ -298,11 +330,40 @@ public class AdMuteService extends NotificationListenerService {
     private static final long LIKELY_DELAY_MS = 600;
     private long likelySince = 0;
     private long adStart = 0;
-    private boolean lastAd, lastSilenced, foreignLogged;
+    private boolean lastAd, lastSilenced, foreignLogged, stoppedSeen;
     private String lastLine = "";
 
     void evaluate() {
         if (!connected || logic == null) return;
+
+        // « Arrêter ChutPub » : son rendu, puis plus aucune coupure ni notification
+        // jusqu'à la prochaine ouverture de l'appli.
+        if (Prefs.stopped(this)) {
+            handler.removeCallbacks(tick);
+            if (!stoppedSeen) {
+                stoppedSeen = true;
+                testUntil = 0;
+                try { logic.restoreIfActive(); } catch (Exception ignored) { }
+                lastAd = false;
+                lastSilenced = false;
+                likelySince = 0;
+                foreignLogged = false;
+                Status.isAd = false;
+                Status.silenced = false;
+                Status.ramping = false;
+                Status.foreign = false;
+                lastStatusSig = "";
+                StatusNotification.cancel(this);
+                Status.changed();
+            }
+            return;
+        }
+        if (stoppedSeen) {
+            stoppedSeen = false;
+            lastStatusSig = ""; // la notification d'état revient
+            lastLine = "";
+        }
+
         long now = SystemClock.elapsedRealtime();
 
         String app = "", title = "", artist = "", details = "";

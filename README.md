@@ -20,14 +20,17 @@ Pour PC Windows et téléphone Android. Gratuit, sans compte, rien n'est envoyé
 4. La **fenêtre de ChutPub** s'ouvre. Elle montre en direct ce qu'il fait :
    « Actif : Spotify surveillé », « Pub en cours : son de Spotify coupé », « Fin de la pub : le son remonte »,
    et le nombre de pubs coupées.
-5. Tu peux fermer la fenêtre : ChutPub **continue en arrière-plan** (icône violette 🔊 près de l'horloge, clique sur **^** si tu ne la vois pas).
-   Pour la rouvrir : clique sur l'icône, ou relance ChutPub. Il se relance tout seul quand tu allumes le PC.
+5. ChutPub coupe les pubs **tant que sa fenêtre est ouverte ou réduite** (bouton **—** en haut à droite) :
+   tu peux la réduire et écouter ta musique tranquille.
+6. **Fermer la fenêtre (✕) arrête complètement ChutPub** : il ne fait plus rien, et ne se relance pas tout seul,
+   jusqu'à ce que tu le rouvres (double-clic sur `ChutPub-Windows.exe`).
 
 **Pour le voir travailler** : à chaque pub coupée, une petite alerte « Pub coupée sur Spotify » apparaît en bas à droite de l'écran
-(jamais pendant un jeu ou une vidéo en plein écran), et l'icône près de l'horloge devient **rouge** pendant la pub.
+(jamais pendant un jeu ou une vidéo en plein écran), et l'icône de ChutPub (barre des tâches et près de l'horloge) devient **rouge** pendant la pub.
 
-Dans la fenêtre (ou **clic droit sur l'icône**) tu peux : mettre en pause la coupure, choisir la vitesse de remontée du son,
-couper les alertes, désactiver le lancement avec Windows, voir le journal, ou quitter.
+Dans la fenêtre (ou **clic droit sur l'icône** près de l'horloge) tu peux : mettre en pause la coupure, choisir la vitesse de remontée du son,
+couper les alertes, voir le journal, ou quitter. La case **Lancer ChutPub au démarrage de Windows** est décochée au départ :
+coche-la seulement si tu veux qu'il s'ouvre tout seul (réduit) quand tu allumes le PC.
 
 > Marche avec l'appli **Spotify** et l'appli **Deezer** pour Windows (version classique ou Microsoft Store).
 > Les lecteurs dans un navigateur (open.spotify.com, deezer.com) ne sont pas gérés exprès : couper le navigateur couperait aussi tes autres onglets.
@@ -52,11 +55,16 @@ couper les alertes, désactiver le lancement avec Windows, voir le journal, ou q
      (Infos de l'appli → ⋮ → **Autoriser les paramètres restreints**).
 4. (Conseillé) Touche **Ne pas limiter ChutPub** (étape 2) pour que le téléphone ne l'arrête pas.
 5. Accepte quand le téléphone demande d'**autoriser les notifications** (étape 3) : c'est pour la notification d'état.
-6. Terminé : tu peux fermer l'appli, elle continue de marcher en arrière-plan, même après un redémarrage.
+6. Terminé : tu peux quitter l'écran de ChutPub (même le balayer des applis récentes), il continue de marcher en arrière-plan,
+   même après un redémarrage.
 
 **Pour le voir travailler** : une petite notification (sans son) reste dans le volet du téléphone :
 « ChutPub actif · 3 pubs coupées aujourd'hui », puis « 🔇 Pub coupée (Spotify) » pendant une pub.
 Tu peux la masquer dans l'appli.
+
+**Pour l'arrêter complètement** : touche **Arrêter ChutPub** dans la notification ou dans l'appli (partie « En direct »).
+Le son est rendu tout de suite, puis ChutPub ne fait plus rien (même après un redémarrage du téléphone)
+jusqu'à ce que tu **rouvres l'appli** : il se relance alors tout seul.
 
 Le bouton **Tester** coupe le son 2 secondes puis le fait remonter : pratique pour vérifier que tout marche.
 
@@ -108,6 +116,9 @@ Quand c'est une pub :
 ## 🔄 Mises à jour
 
 - **Windows** : télécharge la nouvelle version et lance-la : elle ferme l'ancienne et prend sa place toute seule.
+  Tu peux ensuite supprimer l'ancien fichier `.exe`.
+  Depuis la version 1.2, ChutPub ne se lance plus tout seul avec Windows (les anciennes versions le faisaient) :
+  coche la case dans la fenêtre si tu le veux.
 - **Android** : refais l'étape Play Protect ci-dessus si le blocage réapparaît.
   Si l'installation de la nouvelle version est refusée, désinstalle l'ancienne d'abord
   (chaque version est signée automatiquement par GitHub). Le propriétaire du dépôt peut ajouter une clé fixe

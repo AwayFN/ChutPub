@@ -33,8 +33,8 @@ public class MainActivity extends Activity implements Status.Listener {
 
     private static final int REQUEST_NOTIFICATIONS = 1;
 
-    private TextView accessState, batteryState, notifState, live, count, journal;
-    private Button accessButton, restrictedButton, batteryButton, notifButton;
+    private TextView accessState, batteryState, notifState, live, count, journal, stopHelp;
+    private Button accessButton, restrictedButton, batteryButton, notifButton, stopButton;
     private LinearLayout restrictedHelp;
 
     @Override
@@ -136,6 +136,19 @@ public class MainActivity extends Activity implements Status.Listener {
         c4.addView(live);
         count = text("", 14, true);
         c4.addView(count);
+        stopButton = button("⏹ Arrêter ChutPub", v -> {
+            if (Prefs.stopped(this)) {
+                AdMuteService.restart(this);
+                refresh();
+            } else {
+                // Ferme l'appli : ChutPub ne fera plus rien jusqu'à ce que tu la rouvres.
+                AdMuteService.stop(this);
+                finishAndRemoveTask();
+            }
+        });
+        c4.addView(stopButton);
+        stopHelp = text("Arrête complètement ChutPub et ferme l'appli : plus aucune coupure ni notification, même après un redémarrage, jusqu'à ce que tu rouvres l'appli.", 13, false);
+        c4.addView(stopHelp);
         c4.addView(button("Tester (coupe 2 s puis remonte)", v -> {
             AdMuteService s = AdMuteService.instance;
             if (s == null) Status.log("Autorise d'abord l'accès (étape 1)");
@@ -147,7 +160,8 @@ public class MainActivity extends Activity implements Status.Listener {
         c4.addView(journal);
 
         LinearLayout c5 = card(root, "Comment ça marche ?");
-        c5.addView(text("• ChutPub tourne tout seul en arrière-plan, même après un redémarrage. Tu n'as pas besoin de laisser cet écran ouvert.\n"
+        c5.addView(text("• ChutPub tourne tout seul en arrière-plan, même après un redémarrage. Tu n'as pas besoin de laisser cet écran ouvert : le fermer ou le balayer ne l'arrête pas.\n"
+                + "• Pour l'arrêter complètement : « Arrêter ChutPub » (ici dans « En direct », ou dans la notification). Il ne fait plus rien jusqu'à ce que tu rouvres l'appli.\n"
                 + "• Quand Spotify ou Deezer passe une pub, ChutPub coupe le son « média » du téléphone. Les appels, sonneries, alarmes et notifications ne sont jamais coupés.\n"
                 + "• Si un autre son démarre (vocal d'un ami, vidéo, GPS, appel) : le son revient tout de suite.\n"
                 + "• Si tu touches au volume pendant une pub, ChutPub te laisse faire.\n"
@@ -160,6 +174,8 @@ public class MainActivity extends Activity implements Status.Listener {
     protected void onResume() {
         super.onResume();
         Status.setListener(this);
+        // Rouvrir l'appli relance ChutPub s'il avait été arrêté (bouton « Arrêter ChutPub »).
+        AdMuteService.restart(this);
         if (hasNotificationAccess()) {
             // Après une mise à jour, certains téléphones oublient de relancer le service.
             try { NotificationListenerService.requestRebind(new ComponentName(this, AdMuteService.class)); } catch (Exception ignored) { }
@@ -219,8 +235,14 @@ public class MainActivity extends Activity implements Status.Listener {
         int n = Prefs.adsToday(this);
         count.setText(n == 0 ? "Aucune pub coupée aujourd'hui" : n == 1 ? "🔇 1 pub coupée aujourd'hui" : "🔇 " + n + " pubs coupées aujourd'hui");
 
+        boolean stopped = Prefs.stopped(this);
+        stopButton.setText(stopped ? "▶ Relancer ChutPub" : "⏹ Arrêter ChutPub");
+        stopButton.setVisibility(access ? View.VISIBLE : View.GONE);
+        stopHelp.setVisibility(access && !stopped ? View.VISIBLE : View.GONE);
+
         StringBuilder sb = new StringBuilder();
         if (!access) sb.append("ChutPub attend l'autorisation (étape 1).");
+        else if (stopped) sb.append("⏹ ChutPub est arrêté : il ne coupe plus rien.");
         else if (!Status.serviceConnected) sb.append("Démarrage du service...");
         else if (!Prefs.enabled(this)) sb.append("⏸ Coupure des pubs désactivée.");
         else if (Status.app.isEmpty()) sb.append("En attente de Spotify ou Deezer...");

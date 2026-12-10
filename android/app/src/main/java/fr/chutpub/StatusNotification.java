@@ -8,6 +8,7 @@ import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.graphics.drawable.Icon;
 import android.os.Build;
 
 /**
@@ -28,7 +29,7 @@ final class StatusNotification {
     static void update(Context c) {
         NotificationManager nm = c.getSystemService(NotificationManager.class);
         if (nm == null) return;
-        if (!Prefs.showNotification(c) || !Status.serviceConnected) {
+        if (!Prefs.showNotification(c) || !Status.serviceConnected || Prefs.stopped(c)) {
             cancel(c);
             return;
         }
@@ -57,12 +58,18 @@ final class StatusNotification {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         PendingIntent pi = PendingIntent.getActivity(c, 0, open,
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        // Bouton « Arrêter ChutPub » : plus rien jusqu'à la prochaine ouverture de l'appli.
+        PendingIntent stopPi = PendingIntent.getBroadcast(c, 1, new Intent(c, StopReceiver.class),
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        Notification.Action stop = new Notification.Action.Builder(
+                Icon.createWithResource(c, R.drawable.ic_stat_chutpub), "Arrêter ChutPub", stopPi).build();
         Notification notification = new Notification.Builder(c, CHANNEL)
                 .setSmallIcon(R.drawable.ic_stat_chutpub)
                 .setColor(0xFF6C4CFF)
                 .setContentTitle(title)
                 .setContentText(text)
                 .setContentIntent(pi)
+                .addAction(stop)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .setShowWhen(false)

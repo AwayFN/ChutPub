@@ -31,7 +31,9 @@ namespace ChutPub
         public static volatile int RampMs = 3000;
         public static bool FirstRunDone;
         public static bool AdAlerts = true;     // petite alerte en bas à droite à chaque pub coupée
-        public static bool CloseTipShown;       // l'astuce "ChutPub continue en arrière-plan" a déjà été montrée
+        // Depuis la 1.2, ChutPub ne se lance plus tout seul avec Windows sauf si on coche la case.
+        // Les versions 1.0 / 1.1 l'activaient d'office : on le désactive une seule fois à la mise à jour.
+        public static bool AutoStartReviewed;
 
         public static void Load()
         {
@@ -47,7 +49,7 @@ namespace ChutPub
                     else if (k == "remontee_ms") { int ms; if (int.TryParse(v, out ms) && ms >= 0 && ms <= 20000) RampMs = ms; }
                     else if (k == "premier_lancement_fait") FirstRunDone = v == "1";
                     else if (k == "alerte_pub") AdAlerts = v != "0";
-                    else if (k == "astuce_fermeture_vue") CloseTipShown = v == "1";
+                    else if (k == "demarrage_revu") AutoStartReviewed = v == "1";
                 }
             }
             catch (Exception e) { Log.Write("Réglages illisibles : " + e.Message); }
@@ -62,7 +64,7 @@ namespace ChutPub
                     "remontee_ms=" + RampMs + "\r\n" +
                     "premier_lancement_fait=" + (FirstRunDone ? "1" : "0") + "\r\n" +
                     "alerte_pub=" + (AdAlerts ? "1" : "0") + "\r\n" +
-                    "astuce_fermeture_vue=" + (CloseTipShown ? "1" : "0") + "\r\n", Encoding.UTF8);
+                    "demarrage_revu=" + (AutoStartReviewed ? "1" : "0") + "\r\n", Encoding.UTF8);
             }
             catch (Exception e) { Log.Write("Impossible d'enregistrer les réglages : " + e.Message); }
         }
