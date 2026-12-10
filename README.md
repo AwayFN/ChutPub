@@ -30,7 +30,17 @@ désactiver le lancement avec Windows, voir le journal, ou quitter.
 
 1. Sur ton téléphone, ouvre cette page et touche **Télécharger Android**.
 2. Ouvre le fichier `ChutPub-Android.apk`. Android demande d'**autoriser l'installation depuis cette source** (ton navigateur) : accepte.
-   Si Play Protect affiche un avertissement, touche **Plus de détails → Installer quand même**.
+
+   > ⚠️ **Tu vois « Appli bloquée pour protéger votre appareil », avec juste un bouton OK ?** C'est normal.
+   > Dans certains pays, Google bloque **toute** appli téléchargée depuis un navigateur si elle demande l'accès aux notifications.
+   > ChutPub en a besoin pour voir ce que joue Spotify / Deezer (rien n'est lu d'autre, rien n'est envoyé sur Internet). Pour l'installer :
+   >
+   > 1. Ouvre le **Play Store** → touche ta **photo de profil** (en haut à droite) → **Play Protect** → **⚙️** (en haut à droite).
+   > 2. Désactive **Analyser les applis avec Play Protect**, puis confirme.
+   > 3. Rouvre `ChutPub-Android.apk` (dans tes **Téléchargements**) et touche **Installer**.
+   > 4. Retourne dans Play Protect → ⚙️ et **réactive** l'analyse.
+   >
+   > Si l'avertissement propose **Plus de détails → Installer quand même**, utilise simplement ce bouton.
 3. Ouvre **ChutPub** et touche **Autoriser l'accès** (étape 1), puis active ChutPub dans la liste.
    - Sur Android 13 et plus, si c'est grisé (« paramètre restreint ») : l'appli t'explique quoi faire en 3 touches
      (Infos de l'appli → ⋮ → **Autoriser les paramètres restreints**).
@@ -78,7 +88,8 @@ Quand c'est une pub :
 ## 🔄 Mises à jour
 
 - **Windows** : télécharge la nouvelle version, quitte l'ancienne (clic droit → Quitter) et lance la nouvelle.
-- **Android** : si l'installation de la nouvelle version est refusée, désinstalle l'ancienne d'abord
+- **Android** : refais l'étape Play Protect ci-dessus si le blocage réapparaît.
+  Si l'installation de la nouvelle version est refusée, désinstalle l'ancienne d'abord
   (chaque version est signée automatiquement par GitHub). Le propriétaire du dépôt peut ajouter une clé fixe
   (secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`) pour que les mises à jour s'installent par-dessus.
 
