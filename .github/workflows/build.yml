@@ -1,0 +1,118 @@
+name: Compiler ChutPub
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    name: Windows (.exe)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compiler et tester
+        shell: powershell
+        run: ./windows/build.ps1 *>&1 | Tee-Object -FilePath build-windows.log
+
+      - name: Afficher les erreurs
+        if: failure()
+        shell: bash
+        run: |
+          msg=$(tail -n 60 build-windows.log | tr -d '\r' | sed -e 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+          echo "::error title=Windows::$msg"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ChutPub-Windows
+          path: build/ChutPub-Windows.exe
+          if-no-files-found: error
+
+  android:
+    name: Android (.apk)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+
+      - name: Clé de signature
+        env:
+          KS_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KS_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          KS="$RUNNER_TEMP/chutpub.jks"
+          if [ -n "$KS_B64" ]; then
+            echo "$KS_B64" | base64 -d > "$KS"
+            PASS="$KS_PASS"; ALIAS="$KS_ALIAS"
+          else
+            # Pas de clé enregistrée dans le dépôt : clé temporaire (voir README, "Mises à jour Android").
+            PASS="$(openssl rand -hex 16)"; ALIAS=chutpub
+            keytool -genkeypair -keystore "$KS" -storetype PKCS12 -storepass "$PASS" -keypass "$PASS" \
+              -alias "$ALIAS" -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=ChutPub"
+          fi
+          echo "::add-mask::$PASS"
+          { echo "KEYSTORE_FILE=$KS"; echo "KEYSTORE_PASSWORD=$PASS"; echo "KEY_ALIAS=$ALIAS"; } >> "$GITHUB_ENV"
+
+      - name: Compiler et tester
+        working-directory: android
+        env:
+          VERSION_CODE: ${{ github.run_number }}
+          VERSION_NAME: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('1.0.{0}', github.run_number) }}
+        run: |
+          set -o pipefail
+          gradle --no-daemon --stacktrace testReleaseUnitTest assembleRelease 2>&1 | tee build.log
+
+      - name: Afficher les erreurs
+        if: failure()
+        run: |
+          msg=$( (grep -n -E -A6 "error:|What went wrong|FAILED|expected|Exception" android/build.log || tail -n 60 android/build.log) | head -n 80 | sed -e 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+          echo "::error title=Android::$msg"
+
+      - name: Préparer l'APK
+        run: cp android/app/build/outputs/apk/release/app-release.apk ChutPub-Android.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ChutPub-Android
+          path: ChutPub-Android.apk
+          if-no-files-found: error
+
+  release:
+    name: Publier la version
+    needs: [windows, android]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          name: ChutPub ${{ github.ref_name }}
+          files: |
+            dist/ChutPub-Windows.exe
+            dist/ChutPub-Android.apk
+          body: |
+            ## Télécharger
+
+            - **PC Windows** : clique sur `ChutPub-Windows.exe` ci-dessous, puis double-clique sur le fichier téléchargé.
+            - **Téléphone Android** : ouvre cette page sur ton téléphone, touche `ChutPub-Android.apk`, puis installe-le.
+
+            Le mode d'emploi complet (et les messages de sécurité normaux à l'installation) est sur la [page d'accueil du projet](https://github.com/${{ github.repository }}#readme).
