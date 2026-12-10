@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Threading;
 using System.Windows.Forms;
 
@@ -19,6 +20,11 @@ namespace ChutPub
 
         [DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(int processId);
         const int AnyProcess = -1;
+        [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(int access, bool inherit, int processId);
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        static extern bool QueryFullProcessImageName(IntPtr process, int flags, StringBuilder name, ref int size);
+        [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
+        const int QueryLimitedInformation = 0x1000;
 
         static Mutex mutex;
         static bool owned;
@@ -31,15 +37,27 @@ namespace ChutPub
             mutex = new Mutex(true, MutexName, out created);
             if (!created)
             {
-                Version mine = Assembly.GetExecutingAssembly().GetName().Version;
-                bool sameOrNewerRunning;
-                List<Process> older = OtherCopies(mine, out sameOrNewerRunning);
-                if (older.Count == 0 || sameOrNewerRunning)
+                // La copie déjà lancée comprend-elle les signaux (version 1.1 ou plus) ? Petite attente :
+                // elle vient peut-être de démarrer, ou elle est en train de se fermer (le verrou se libère).
+                bool signals = false, free = false;
+                for (int i = 0; i < 15 && !signals && !free; i++)
                 {
-                    AskRunningCopyToShow();
-                    return false;
+                    EventWaitHandle ev;
+                    if (EventWaitHandle.TryOpenExisting(QuitName, out ev)) { ev.Dispose(); signals = true; }
+                    else free = WaitMutex(100);
                 }
-                if (!ReplaceOlder(older, mine)) return false;
+                if (!free)
+                {
+                    Version mine = Assembly.GetExecutingAssembly().GetName().Version;
+                    bool sameOrNewerRunning;
+                    List<Process> older = OtherCopies(mine, signals, out sameOrNewerRunning);
+                    if (older.Count == 0 || sameOrNewerRunning)
+                    {
+                        AskRunningCopyToShow();
+                        return false;
+                    }
+                    if (!ReplaceOlder(older, mine)) return false;
+                }
             }
             owned = true;
             // Créés tout de suite : un double-clic pendant le démarrage ne sera pas perdu.
@@ -93,7 +111,8 @@ namespace ChutPub
 
         /// <summary>Autres copies de ChutPub lancées dans une version plus ancienne que celle-ci
         /// (et s'il en tourne aussi une de même version ou plus récente).</summary>
-        static List<Process> OtherCopies(Version mine, out bool sameOrNewerRunning)
+        /// <param name="signals">la copie lancée comprend les signaux ; sinon c'est forcément une version 1.0</param>
+        static List<Process> OtherCopies(Version mine, bool signals, out bool sameOrNewerRunning)
         {
             var list = new List<Process>();
             sameOrNewerRunning = false;
@@ -103,14 +122,66 @@ namespace ChutPub
                 try
                 {
                     if (p.Id == me || !p.ProcessName.StartsWith("ChutPub", StringComparison.OrdinalIgnoreCase)) continue;
-                    FileVersionInfo fv = p.MainModule.FileVersionInfo;
+                    FileVersionInfo fv = VersionOf(p);
                     if (fv.ProductName != "ChutPub") continue;
                     var v = new Version(fv.FileMajorPart, fv.FileMinorPart, fv.FileBuildPart, fv.FilePrivatePart);
-                    if (v < mine) list.Add(p); else sameOrNewerRunning = true;
+                    if (!signals || v < mine) list.Add(p); else sameOrNewerRunning = true;
                 }
                 catch { } // processus inaccessible : on l'ignore
             }
             return list;
+        }
+
+        static FileVersionInfo VersionOf(Process p)
+        {
+            try { return FileVersionInfo.GetVersionInfo(ImagePath(p)); }
+            catch { return p.MainModule.FileVersionInfo; } // fichier déplacé puis supprimé : infos du lancement
+        }
+
+        /// <summary>Mode de test, en lecture seule : décrit les copies lancées et ce que ferait cette version.</summary>
+        public static string Describe()
+        {
+            var sb = new StringBuilder();
+            Version mine = Assembly.GetExecutingAssembly().GetName().Version;
+            EventWaitHandle ev;
+            bool signals = EventWaitHandle.TryOpenExisting(QuitName, out ev);
+            if (signals) ev.Dispose();
+            sb.AppendLine("Cette version : " + mine);
+            sb.AppendLine("Signaux d'une copie lancée : " + (signals ? "oui (version 1.1 ou plus)" : "non (aucune copie, ou version 1.0)"));
+            int me = Process.GetCurrentProcess().Id;
+            foreach (var p in Process.GetProcesses())
+            {
+                try
+                {
+                    if (p.Id == me || !p.ProcessName.StartsWith("ChutPub", StringComparison.OrdinalIgnoreCase)) continue;
+                    FileVersionInfo fv = VersionOf(p);
+                    sb.AppendLine("Copie " + p.Id + " : " + ImagePath(p) + " | version " + fv.FileVersion + " | produit " + fv.ProductName);
+                }
+                catch (Exception e) { sb.AppendLine("Copie " + p.Id + " : illisible (" + e.Message + ")"); }
+            }
+            bool sameOrNewer;
+            List<Process> older = OtherCopies(mine, signals, out sameOrNewer);
+            sb.AppendLine("Décision : " + (older.Count == 0 || sameOrNewer
+                ? "afficher la fenêtre de la copie lancée"
+                : "remplacer " + older.Count + " ancienne(s) copie(s) par celle-ci"));
+            return sb.ToString();
+        }
+
+        /// <summary>Fichier ACTUEL du programme (suit un renommage du fichier, contrairement à MainModule).</summary>
+        static string ImagePath(Process p)
+        {
+            IntPtr h = OpenProcess(QueryLimitedInformation, false, p.Id);
+            if (h != IntPtr.Zero)
+            {
+                try
+                {
+                    var sb = new StringBuilder(1024);
+                    int size = sb.Capacity;
+                    if (QueryFullProcessImageName(h, 0, sb, ref size)) return sb.ToString();
+                }
+                finally { CloseHandle(h); }
+            }
+            return p.MainModule.FileName;
         }
 
         /// <summary>Écoute les demandes d'une autre copie : afficher la fenêtre, ou se fermer pour une mise à jour.</summary>

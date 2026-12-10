@@ -45,6 +45,12 @@ namespace ChutPub
             {
                 return Diagnostics.TestVolume();
             }
+            if (args.Length == 2 && args[0] == "--diagnostic-copies")
+            {
+                // Lecture seule : quelles copies de ChutPub tournent, et que ferait cette version ?
+                File.WriteAllText(args[1], SingleInstance.Describe());
+                return 0;
+            }
 
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
